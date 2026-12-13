@@ -1,0 +1,33 @@
+[project]
+name = "stock-analytics"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "alembic==1.16.5",
+    "fastapi==0.116.1",
+    "httpx==0.28.1",
+    "psycopg[binary]==3.2.9",
+    "pydantic-settings==2.10.1",
+    "sqlalchemy==2.0.43",
+    "tzdata==2025.2",
+    "uvicorn==0.35.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.4.1", "ruff==0.12.12"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+pythonpath = ["."]
+addopts = "-m 'not integration'"
+markers = ["integration: requires a dedicated PostgreSQL database"]

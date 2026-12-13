@@ -5,10 +5,10 @@
 | ID | Критерий | Статус | Подтверждение |
 |---|---|---|---|
 | А1 | GitHub repo | TODO | URL, commit |
-| А2 | PostgreSQL, миграции, запись/чтение | TODO | интеграционные тесты |
+| А2 | PostgreSQL, миграции, запись/чтение | IMPLEMENTED | SQL наката и отката сгенерирован. PostgreSQL-тесты ожидают запуска |
 | А3 | Docker Compose все компоненты | TODO | compose config/up/ps |
-| А4 | OpenAPI/Swagger | TODO | /docs, /openapi.json |
-| А5 | env, .gitignore, без секретов | TODO | Git diff/check |
+| А4 | OpenAPI/Swagger | VERIFIED | Unit-тест проверил `/docs`, `/openapi.json` и схемы ошибок этапа 1 |
+| А5 | env, .gitignore, без секретов | VERIFIED | Настройки читаются из окружения, `.env` игнорируется, в `.env.example` нет пароля |
 | Б1 | Jenkins CI/CD | TODO | Jenkinsfile, успешный run |
 | Б2 | Две отдельные машины | TODO | схема, hostnames, запуск |
 | Б3 | Ruff/тесты/build/deploy, fail gate | TODO | успешный и failing test run |
@@ -30,9 +30,11 @@
 | Сдача | Word, СДО, очная демонстрация | TODO | отчёт, репозиторий |
 
 ## Функциональные критерии
-- [ ] F1–F3: поиск, sync, запись, read-only API, дубликаты/ошибки.
-- [ ] F4–F6: 4 индикатора, 8 статистик, сводка, insufficient_data.
-- [ ] F7: health, metrics, docs.
-- [ ] MOEX: parser подтверждён реальным небольшим образцом; rate limiter/retry/cache протестированы без внешней нагрузки.
-- [ ] Unit tests и Ruff проходят.
-- [ ] Integration/E2E с PostgreSQL и mock проходят.
+- [ ] F1–F3 — IMPLEMENTED. Поиск, sync и чтение покрыты unit-тестами с подменами. Проверки PostgreSQL и живого каталога ожидают запуска.
+- [ ] F4–F6 — TODO. Индикаторы, статистика, сводка.
+- [x] F7, часть этапа 1 — VERIFIED. Unit-тесты подтвердили контракт healthcheck и Swagger/OpenAPI. Проверка healthcheck на реальной PostgreSQL входит в интеграционный набор.
+- [ ] F7, метрики — TODO.
+- [x] MOEX-клиент — VERIFIED в unit-тестах. Проверены парсинг, пагинация, лимит, повторы, cooldown и кэширование на подменённых ответах.
+- [ ] MOEX ISS — ручная сверка реального каталога и свечей ожидает запуска.
+- [x] Ruff и 59 unit-тестов — VERIFIED.
+- [ ] Интеграция PostgreSQL с подменённым MOEX — IMPLEMENTED. Пять тестов обнаружены Pytest, запуск ожидает отдельной PostgreSQL.

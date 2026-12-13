@@ -1,33 +1,36 @@
 # Приёмка
 
-Статусы: TODO / IMPLEMENTED (код есть, проверка не завершена) / VERIFIED (есть фактическое подтверждение). Не считать документацию выполненным требованием.
+Этапы 1–6 приняты владельцем в согласованном объёме. Основание — [критерии](REQUIREMENTS.md), [история проверок](PROGRESS.md) и [замеры](LOAD_TESTING.md). Статус относится к проверенному решению до финальной правки Grafana. Владелец выбрал один ноутбук. Преподаватель оценивает отклонение отдельно.
 
-| ID | Критерий | Статус | Подтверждение |
-|---|---|---|---|
-| А1 | GitHub repo | VERIFIED | Владелец подтвердил [репозиторий](https://github.com/Ivan3707/stock-analytics), main, c43d550 до этапа 4 |
-| А2 | PostgreSQL, миграции, запись/чтение | VERIFIED | Владелец подтвердил миграцию `0001`, таблицы и ограничения, 7 из 7 интеграционных тестов после исправления UPSERT |
-| А3 | Docker Compose все компоненты | VERIFIED | Владелец собрал образ и запустил оба контейнера. Оба `healthy` |
-| А4 | OpenAPI/Swagger | VERIFIED | Unit-тесты проверили `/docs`, `/openapi.json`, параметры индикаторов и схемы ошибок |
-| А5 | env, .gitignore, без секретов | VERIFIED | Настройки читаются из окружения, `.env` игнорируется, в `.env.example` нет пароля |
-| Б1 | Jenkins CI/CD | VERIFIED | Владелец подтвердил полный pipeline, см. [этап 4](PROGRESS.md#практическая-приёмка-этапа-4-владельцем) |
-| Б2 | Две отдельные машины | TODO | Два Engine на одном ноутбуке, требуется отдельное согласование с преподавателем |
-| Б3 | Ruff/тесты/build/deploy, fail gate | VERIFIED | 153 unit, 7 integration, остановка при Ruff format и ошибке TOML |
-| Б4 | Credentials | VERIFIED | Владелец проверил ghcr-push, ghcr-pull и prod-postgres-password |
-| Б5 | healthchecks/service_healthy/smoke | VERIFIED | Владелец подтвердил healthy и HTTP 200 status=ok |
-| Б6 | Prometheus/Grafana | VERIFIED | Владелец подтвердил 2/2 UP, дашборды и контейнерные метрики этапа 5 |
-| В1 | Multi-stage и non-root | VERIFIED | Владелец подтвердил сборку образа и UID 10001 |
-| В2 | GHCR SHA, pull, rollback | IMPLEMENTED | Повторный SHA был перезаписан, защита ожидает приёмки. Ранее проверено  A → B → A, B развёрнут отдельным запуском. Контейнер и том БД сохранены, записи не сверялись |
-| В3.1 | JMX ≥3 API, запись в БД | IMPLEMENTED | план, asserts, запись |
-| В3.2 | Non-GUI отдельная CI stage после deploy | IMPLEMENTED | Jenkins log |
-| В3.3 | HTML отчёт artifact всегда | IMPLEMENTED | artifact |
-| В3.4 | JMeter на другой машине | TODO | Один ноутбук, требуется согласование с преподавателем |
-| В3.5 | -J/__P, response/JSON assertions, ступени | IMPLEMENTED | JMX, run |
-| В3.6 | fail при >1% ошибок или p95>SLO | IMPLEMENTED | gate и проверка failure |
-| В3.7 | WireMock, без MOEX, отдельная БД | IMPLEMENTED | config, logs, network guard |
-| В3.8 | Метрики, точка насыщения и обоснование порога | IMPLEMENTED | JTL, HTML, Grafana, таблица |
-| В4.1 | Trivy fail CRITICAL | VERIFIED | Две CRITICAL заблокировали выпуск. На trixie проверка пройдена |
-| В4.3 | Loki/Alloy | VERIFIED | Владелец подтвердил JSON, поиск по request ID и восстановление после redeploy |
-| Сдача | Word, СДО, очная демонстрация | TODO | отчёт, репозиторий |
+## Матрица соответствия
+
+| ID | Требование | Реализация и файлы | Фактическое подтверждение | Статус | Ограничение |
+|---|---|---|---|---|---|
+| А1 | Собственный GitHub | [Репозиторий](https://github.com/Ivan3707/stock-analytics), Jenkinsfile | main, checkout и выпуск 6303c9f | Реализовано и практически подтверждено | Финальный коммит ещё не опубликован |
+| А2 | PostgreSQL | app/models, app/repositories, migrations/versions/0001_initial.py | 7 интеграционных тестов, 82 свечи SBER, повторный sync | Реализовано и практически подтверждено | Две таблицы |
+| А3 | Приложение в Docker Compose | Dockerfile, docker-compose.yml | Оба сервиса healthy, данные пережили пересоздание | Реализовано и практически подтверждено | Docker Desktop в режиме Linux |
+| А4 | OpenAPI и Swagger UI | app/factory.py, app/api, tests/unit/test_api.py | Проверены /docs, /openapi.json, контракт ошибок и параметров | Реализовано и практически подтверждено | Доступ локальный |
+| А5 | Настройки и секреты вне Git | app/core/config.py, .env.example, .gitignore | Запуск с окружением, проверка индекса и маскирования | Реализовано и практически подтверждено | Локальные секреты хранит владелец |
+| Б1 | Jenkins из GitHub, сборка и deploy | Jenkinsfile, docker-compose.ci.yml | Владелец подтвердил успешный Release 6303c9f | Реализовано и практически подтверждено | Доверенная main |
+| Б2 | Две физические машины или ВМ | scripts/engine.sh, docker-compose.ci.yml | У DinD и Docker Desktop разные ID на одном ноутбуке | Не выполнено | Разделены Engines, общий физический хост |
+| Б3 | Lint и тесты до build и deploy, отказ блокирует выпуск | Jenkinsfile, scripts/ci-tests.sh, Dockerfile.test | Успешные тесты, остановка при ошибке Ruff format и TOML | Реализовано и практически подтверждено | Для Release |
+| Б4 | Jenkins Credentials | Jenkinsfile, scripts/registry.sh, scripts/ghcr.py | Использованы ghcr-push, ghcr-pull и prod-postgres-password | Реализовано и практически подтверждено | Socket и privileged DinD требуют доверия к job |
+| Б5 | Проверки готовности, service_healthy, HTTP smoke | docker-compose.yml, docker-compose.prod.yml, scripts/smoke_test.sh | healthy и HTTP 200, при остановке БД 503, затем восстановление | Реализовано и практически подтверждено | Проверяется доступность БД без MOEX |
+| Б6 | Prometheus и Grafana | docker-compose.monitoring.yml, infrastructure/prometheus, infrastructure/grafana | Метрики приложения и ресурсов в production и load, redeploy | Реализовано и практически подтверждено | Оформление этапа 7 ещё проверяется |
+| В1 | Multi-stage и non-root | Dockerfile | Сборка и UID 10001 подтверждены | Реализовано и практически подтверждено | Касается runtime приложения |
+| В2 | GHCR, SHA, pull и rollback | Jenkinsfile, scripts/{publish,deploy,rollback,release-image}.sh, scripts/ghcr.py | Повторный Release заблокирован, ранее A → B → A, контейнер и том БД сохранены | Реализовано и практически подтверждено | Защита в пределах job, схема БД должна быть совместима |
+| В3 | Нагрузочные испытания JMeter | load-testing, Jenkinsfile, docker-compose.load.yml | CI и Stress, включая отказ gate | Частично выполнено | См. В3.4 |
+| В3.1 | JMX в Git, ≥3 метода, запись | load-testing/stock-analytics.jmx, verify_data.py | 4 метода, 320 свечей, 323200 обновлений в Stress | Реализовано и практически подтверждено | Синтетические данные |
+| В3.2 | Non-GUI стадия после deploy | Jenkinsfile, load-testing/run_profile.py | CI после smoke, Stress через LOAD_ONLY | Реализовано и практически подтверждено | Повторная нагрузка только для текущего main |
+| В3.3 | HTML в артефактах при отказе | Jenkinsfile post, scripts/load-test.sh | Архивация при реальном FAILURE | Реализовано и практически подтверждено | При аварии до генерации возможны только диагностические файлы |
+| В3.4 | Генератор на другой машине | docker-compose.load.yml, infrastructure/jmeter/Dockerfile | Изолированный контейнер на том же ноутбуке | Не выполнено | Общие CPU и память |
+| В3.5 | Параметры адреса, assertions и ступени | load-testing/stock-analytics.jmx, run_profile.py | -J, __P(), проверки ответа и JSON, 10/25/50/100 VU без ошибок | Реализовано и практически подтверждено | Один генератор |
+| В3.6 | Остановить pipeline при ошибках >1% или p95 >1 с | load-testing/check_thresholds.py, tests/unit/test_load_thresholds.py | Реальный отказ на 50 и 100 VU, границы проверены unit-тестами | Реализовано и практически подтверждено | Ошибок запросов в Stress не было |
+| В3.7 | Изоляция от внешнего API | docker-compose.load.yml, infrastructure/wiremock, scripts/load-test.sh | Внутренняя сеть, WireMock и отдельная БД, cleanup | Реализовано и практически подтверждено | Общая сеть мониторинга для scrape через Prometheus |
+| В3.8 | Метрики, насыщение и обоснование порога | docs/LOAD_TESTING.md, infrastructure/grafana/dashboards | 13559 запросов, 25 VU в SLO, переход 25–50, максимум 64.20 RPS | Реализовано и практически подтверждено | Скриншоты для сдачи собирает владелец, точная граница неизвестна |
+| В4.1 | Trivy, блокировка CRITICAL | Jenkinsfile, scripts/scan.sh | Две CRITICAL остановили выпуск, после исправления сканирование прошло | Реализовано и практически подтверждено | Состояние базы уязвимостей меняется |
+| В4.2 | Дополнительный модуль вне выбранной пары | — | Не выбран владельцем | Не выбрано | Взяты В4.1 и В4.3 |
+| В4.3 | Централизованные логи Loki и Alloy в Grafana | app/core/logging.py, infrastructure/alloy, infrastructure/loki | Поиск JSON по request_id до и после redeploy | Реализовано и практически подтверждено | Удаление по retention отдельно не наблюдалось |
 
 ## Функциональные критерии
 - [x] F1–F3 — VERIFIED до аудита. Владелец подтвердил поиск, запись и чтение 82 свечей SBER, повторный sync из кэша и отсутствие дублей.
@@ -56,10 +59,12 @@
 - [ ] Фактическое удаление по retention отдельно не проверялось.
 
 ## Этап 6
-- [x] Реализованы нагрузочная стадия, JMX, WireMock, проверки БД и сети, gate и разделение окружений мониторинга.
-- [x] Локально прошли Ruff и 183 unit-теста. Проверены граничные значения gate и совместимость fixtures с MOEX-клиентом на подменённом транспорте.
-- [x] Первый CI на 9db1f4f, gate 10/25 VU, summary.csv и JSON, изоляция, БД, мониторинг, логи, cleanup и production smoke подтверждены владельцем.
-- [x] Защита тега и Load Only реализованы. Ruff, 199 unit-тестов и синтаксис sh прошли локально.
-- [ ] Пересобрать Jenkins, проверить новый Release, отказ повтора до Tests, совпадение ID, сохранение db, rollback и DEMO_CRITICAL.
-- [ ] Stress и отрицательный запуск через Load Only. Проверить HTML и JTL при failure, очистку, повторный production smoke, CPU/RAM и логи load, метрики MOEX и аналитики.
-- [ ] Заполнить фактическую таблицу, определить предел по измерениям. Для В3.4 требуется согласование отдельной машины, как и для Б2.
+
+- [x] Приняты CI, исправленный Release, запрет повторного SHA, LOAD_ONLY, совпадение ID, Stress и отказ по p95 с архивацией, очисткой и HTTP 200. DEMO_LOAD_FAILURE не запускался.
+- [x] Выводы и приблизительные пики ресурсов внесены в методику.
+
+## Этап 7
+
+- [x] Статический аудит, правки Application и сверка документации.
+- [ ] Владелец проверяет панели Grafana и [финальный Release](../README.md#финальная-приёмка) с CI на новом SHA.
+- [ ] Сдача владельцем — материалы для Word, скриншоты, СДО и очная защита. Формальные отклонения Б2 и В3.4 сохраняются.

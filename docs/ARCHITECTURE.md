@@ -3,7 +3,7 @@
 ## Приложение
 Простой модульный монолит: Router → Service → Repository → PostgreSQL; сервисы обращаются к MOEX Client и чистым функциям аналитики. FastAPI sync endpoints, SQLAlchemy 2.0 sync, HTTPX sync client с переиспользованием соединений и закрытием в lifespan. Один процесс Uvicorn. Сессия БД на запрос, транзакции в сервисе; не держать транзакцию открытой во время внешних HTTP-запросов. Не вводить абстрактные репозитории и DI-фреймворки.
 
-## Целевая структура (создавать по этапам)
+## Основные файлы и каталоги
 ```
 app/
   main.py          # ASGI app.main:app
@@ -19,15 +19,16 @@ app/
   integrations/moex/{client,parser,rate_limiter,cache}.py
   analytics/{indicators,statistics,interpretation}.py
 migrations/versions/
-tests/{unit,integration,fixtures}/
-infrastructure/{prometheus,grafana,loki,alloy,wiremock}/
-load-testing/{stock-analytics.jmx,data/,check_thresholds.py}
-scripts/{deploy,rollback,smoke_test}.sh
+tests/{unit,integration}/
+infrastructure/{jenkins,prometheus,grafana,loki,alloy,probes,jmeter,wiremock}/
+load-testing/{stock-analytics.jmx,run_profile.py,verify_data.py,check_thresholds.py}
+scripts/{deploy,rollback,smoke_test,load-test,publish,release-image}.sh
+scripts/ghcr.py
 docs/
 Dockerfile
 docker-compose.yml
 docker-compose.prod.yml
-docker-compose.load.yml
+docker-compose.{ci,ci-test,test,monitoring,load}.yml
 Jenkinsfile
 alembic.ini
 pyproject.toml
@@ -38,7 +39,7 @@ requirements.lock
 AGENTS.md
 README.md
 ```
-Нужные __init__.py, конфигурации и дополнительные файлы допускаются. Не создавать файлы ради структуры. Python 3.12 — предложенный базовый вариант; совместимые версии зависимостей закрепить и документировать. Ruff и pytest настраиваются в pyproject.toml; воспроизводимый lock зависимостей.
+Runtime использует Python 3.12. Настройки Ruff и pytest находятся в pyproject.toml, версии зависимостей закреплены в requirements.lock.
 
 ## БД
 `instruments`: id BIGINT identity PK; ticker VARCHAR(36) NOT NULL UNIQUE; name VARCHAR(255) NOT NULL; currency VARCHAR(3) NOT NULL; board VARCHAR(12) NOT NULL (TQBR); created_at, updated_at TIMESTAMPTZ NOT NULL; last_synced_at TIMESTAMPTZ NULL.
@@ -58,7 +59,7 @@ README.md
 - Mock: `MOEX_MODE=mock`, только локальный WireMock (явный разрешённый адрес mock-окружения, без redirects/fallback к live); disable sync cache/rate limiter/ограничение одной sync только в mock-режиме. Каталог можно кэшировать. Каждый нагрузочный POST выполняет реальный UPSERT. В тестовом окружении отдельная БД/volume, чтобы синтетические котировки не попали в обычные данные.
 
 ## Конфигурация
-pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, LOG_LEVEL, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, MOEX_BASE_URL, MOEX_MODE, MOEX_CONNECT_TIMEOUT=3, MOEX_READ_TIMEOUT=10, MOEX_OPERATION_TIMEOUT=60, MOEX_REQUEST_INTERVAL=1.0, MOEX_MAX_RETRIES=2, MOEX_MAX_PAGES=20, MOEX_CATALOG_TTL=3600, MOEX_SYNC_TTL=900, MOEX_SYNC_CACHE_SIZE=256, MOEX_SYNC_MAX_DAYS=366. Позже GRAFANA_ADMIN_USER/PASSWORD, APP_IMAGE, IMAGE_TAG. Не хранить секреты; `.env.example` без реальных паролей. Валидировать live rate не ниже 1 секунды. Не логировать URL с credentials.
+pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, LOG_LEVEL, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, MOEX_BASE_URL, MOEX_MODE, MOEX_CONNECT_TIMEOUT=3, MOEX_READ_TIMEOUT=10, MOEX_OPERATION_TIMEOUT=60, MOEX_REQUEST_INTERVAL=1.0, MOEX_MAX_RETRIES=2, MOEX_MAX_PAGES=20, MOEX_CATALOG_TTL=3600, MOEX_SYNC_TTL=900, MOEX_SYNC_CACHE_SIZE=256, MOEX_SYNC_MAX_DAYS=366. Для дополнительного доверенного CA есть MOEX_CA_FILE. Compose мониторинга требует GRAFANA_ADMIN_USER и GRAFANA_ADMIN_PASSWORD. Jenkins задаёт IMAGE_TAG. Не хранить секреты; `.env.example` без реальных паролей. Валидировать live rate не ниже 1 секунды. Не логировать URL с credentials.
 
 ## Инфраструктура этапа 4
 Один ноутбук Windows с Docker Desktop и WSL 2. Jenkins (один executor) и привилегированный DinD работают на основном Engine. Jenkins обращается к DinD через TLS по внутренней сети и к Docker Desktop через Unix socket. Два хранилища образов и два ID Engine, общее ядро. SSH не используется. Исходные требования [Б2 и В3](REQUIREMENTS.md) об отдельных машинах требуют согласования с преподавателем.
@@ -82,6 +83,8 @@ pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, 
 load-app использует уже загруженный образ того же SHA и ID, что и работающий prod. В load-db отдельный пользователь и случайный временный пароль, каталог данных на собственном Docker volume. Так рабочий набор PostgreSQL не обязан целиком помещаться в tmpfs. Миграции и UPSERT штатные. WireMock и JMeter собираются как вспомогательные образы из контекстов. Jenkins передаёт скрипт проверки через stdin и забирает результаты через docker cp без монтирования workspace. После архивирования удаляются только ресурсы load-проекта, проверяется prod /health. Ошибка нагрузки останавливает pipeline без автоматического rollback. См. [методику](LOAD_TESTING.md).
 
 ## Наблюдаемость
+
+В Application доли HTTP 5xx и попаданий в кэш передаются как отношения в диапазоне 0–1. Grafana преобразует их в проценты. Для ошибок и повторов MOEX при отсутствии ряда скорости выводится 0 только при up=1 выбранного окружения. Во время недоступности scrape ряд обрывается. В начале сбора rate может ещё не иметь двух точек.
 На Deploy Engine один проект stock-analytics-monitoring. Только Prometheus подключён к stock-analytics-prod-app и stock-analytics-load-internal. Он опрашивает app:8000 и load-app:8000 с разными environment, не выполняет функции маршрутизатора. Между экспериментами load-target ожидаемо DOWN. В сети мониторинга опрашивается cadvisor:8080. Grafana читает Prometheus и Loki. Для Application выбирается production или load, в Infrastructure используются project и service.
 
 ### Метрики приложения

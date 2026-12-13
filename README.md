@@ -4,62 +4,117 @@
 
 [Требования](docs/REQUIREMENTS.md) · [Архитектура](docs/ARCHITECTURE.md) · [API](docs/API.md) · [План](docs/ROADMAP.md) · [Чек-лист](docs/CHECKLIST.md) · [Прогресс](docs/PROGRESS.md)
 
-## Этап 6
+## Как запустить проект
 
-Этап 5 принят владельцем на [eb539b2](docs/PROGRESS.md#практическая-приёмка-этапа-5-владельцем). Ниже порядок проверки JMeter на одном ноутбуке. Подробности расчётов, структура результатов и таблица для Stress приведены в [методике](docs/LOAD_TESTING.md). На время эксперимента не запускайте другие сборки и профили. Один контейнер JMeter на общем ноутбуке не выполняет формальное требование об отдельной машине.
+Сервис ищет инструменты, синхронизирует завершённые дневные свечи, читает историю и рассчитывает SMA, EMA, RSI, MACD, восемь статистик и текстовую сводку. Это учебная аналитика без торговых рекомендаций.
 
-### 1–3. Проверить и опубликовать изменения
+Стек приложения — Python 3.12, FastAPI, Pydantic, HTTPX, NumPy, SQLAlchemy, Alembic и PostgreSQL 17. Для локального запуска нужны Git и Docker Compose с Linux-контейнерами. На проверенном стенде используются Windows PowerShell и Docker Desktop. Для локальных тестов нужен Python с зависимостями из requirements.lock.
 
-Владелец выполняет команды из корня проекта в Windows PowerShell. Нужны рабочие Jenkins, DinD, prod, Docker Desktop и настроенные credentials этапа 4. Сначала проверьте локальный код.
+```text
+Swagger / клиент → FastAPI → сервисы → PostgreSQL
+                               ├──→ NumPy
+                               └──→ MOEX ISS (live) или WireMock (load)
+GitHub → Jenkins → DinD → Trivy → GHCR → Docker Desktop → prod
+JMeter → load-app → load-db + WireMock
+FastAPI + cAdvisor → Prometheus → Grafana ← Loki ← Alloy ← Docker logs
+```
+
+- [Локальный запуск и .env](#практическая-проверка-с-docker-desktop) · [Без Docker](#запуск-без-docker) · [Тесты](#проверки) · [MOEX и TLS](#режимы-moex)
+- [Jenkins, credentials и rollback](#этап-4-jenkins-cicd-на-windows) · [Мониторинг](#этап-5) · [Режимы pipeline и JMeter](#этап-6) · [Результаты](docs/LOAD_TESTING.md)
+
+Для нового окружения сначала подготовьте приложение и Jenkins, затем внутреннюю сеть по шагу 4 этапа 6 до запуска мониторинга. Режим mock не создаёт локальный сервер котировок автоматически. В нагрузочном окружении WireMock запускается отдельно. Для Release требуется доступный существующий пакет GHCR с правом чтения и публикации. Подробности в [архитектуре](docs/ARCHITECTURE.md#защита-публикации).
+
+**Ограничения.** Стенд рассчитан на доверенный локальный доступ, без авторизации в API. DinD привилегирован, Docker socket даёт широкие права. Используйте проверенную main. Один ноутбук не закрывает Б2 и В3.4. Данные не учитывают дивиденды и самостоятельные поправки на корпоративные события.
+
+## Финальная приёмка
+
+Этапы 1–6 приняты на одном ноутбуке. На 6303c9f подтверждены исправленный Release, запрет повторного SHA и LOAD_ONLY. Для текущих правок нужны только сверка Grafana и один Release нового SHA с CI. Повторять Stress, rollback и демонстрации отказов не требуется. Сначала сохраните архивы CI и Stress, Jenkins хранит артефакты только пяти сборок.
+
+### Проверить изменения и обновить Grafana
+
+Команды выполняет владелец из корня проекта в Windows PowerShell в одной сессии. Предполагаются работающие Jenkins, DinD, prod и мониторинг. Проверки Ruff и unit приведены в [разделе тестов](#проверки).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 git status --short --branch
-.\.venv\Scripts\ruff.exe check
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка Ruff' }
-.\.venv\Scripts\ruff.exe format --check
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка форматирования' }
-.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/unit
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка unit-тестов' }
+git diff --stat
+git diff --check
+if ($LASTEXITCODE) { throw 'Проверьте diff' }
+$dash = 'infrastructure/grafana/dashboards/application.json'
+$panels = (Get-Content $dash -Raw -Encoding UTF8 | ConvertFrom-Json).panels
+$panels | Where-Object { $_.id -in 3,7,11,12 } | Select-Object id,title
+$grafana = docker ps -q --filter label=com.docker.compose.project=stock-analytics-monitoring --filter label=com.docker.compose.service=grafana
+if ($LASTEXITCODE -or @($grafana).Count -ne 1) { throw 'Проверьте Grafana' }
+docker restart $grafana
+if ($LASTEXITCODE) { throw 'Grafana не перезапущена' }
 ```
 
-Подготовьте только исправление CI/CD. Локальный отчёт Trivy можно удалить, если он больше не нужен для сдачи. Jenkins архивирует свой trivy.json. Проверьте индекс. Локальный trivy-report.json, .env, пароли и результаты замеров не публикуются.
+JSON подключён через bind mount. Перезапуск только Grafana перечитывает provisioning и сохраняет том. После готовности откройте [Application](http://127.0.0.1:3000/d/stock-application) и обновите страницу. При проверке production счётчик HTTP нейтральный. Обе шкалы от 0 до 100%. При отсутствии обращений к кэшу доля может быть неопределённой. Для MOEX errors/retries ожидается 0 при успешном scrape без событий. В load после cleanup нет успешного scrape и не должно появляться искусственного нуля. Проверьте также сохранённый интервал Stress, если он ещё доступен в Prometheus.
+
+### Опубликовать финальный коммит
 
 ```powershell
-git add -- .gitignore Dockerfile.test Dockerfile.test.dockerignore Jenkinsfile infrastructure/jenkins/Dockerfile scripts/deploy.sh scripts/ghcr.py scripts/load-test.sh scripts/publish.sh scripts/release-image.sh scripts/smoke_test.sh tests/unit/test_release.py README.md docs/ARCHITECTURE.md docs/PROGRESS.md docs/CHECKLIST.md docs/LOAD_TESTING.md docs/ROADMAP.md
+git add -- AGENTS.md README.md docs/ANALYTICS.md docs/API.md docs/ARCHITECTURE.md docs/CHECKLIST.md docs/LOAD_TESTING.md docs/PROGRESS.md docs/REQUIREMENTS.md docs/ROADMAP.md infrastructure/grafana/dashboards/application.json
+if ($LASTEXITCODE) { throw 'Ошибка git add' }
 git diff --cached --stat
 git diff --cached --check
+if ($LASTEXITCODE) { throw 'Проверьте индекс' }
 ```
 
-После просмотра изменений:
+Проверьте, что в индексе только перечисленные файлы. Сохраните локальный trivy-report.json за пределами Git.
 
 ```powershell
-git commit -m "fix: protect GHCR SHA tags and test deployed releases without rebuilding"
-if ($LASTEXITCODE -ne 0) { throw 'Проверьте коммит' }
+git commit -m "fix: correct Grafana ratios and document final acceptance results"
+if ($LASTEXITCODE) { throw 'Коммит не создан' }
 git push origin main
-if ($LASTEXITCODE -ne 0) { throw 'Проверьте публикацию' }
+if ($LASTEXITCODE) { throw 'Ошибка публикации' }
 $sha = git rev-parse HEAD
+$sha
 ```
 
-Перед первым запуском обновите только Jenkins для проверки GHCR через Python 3. Дождитесь окончания заданий. Сохраните том jenkins_home. Если Jenkins запускается автоматически при push, выполните этот шаг до push. Предполагается уже запущенный DinD этапа 4.
+В [Jenkins](http://127.0.0.1:8080/) откройте stock-analytics → Build with Parameters. Если сборка уже стартовала автоматически, дождитесь её. Для нового SHA один раз выберите LOAD_PROFILE=CI, MOEX_TARGET=mock, пустой ROLLBACK_SHA и выключите LOAD_ONLY, DEMO_CRITICAL, DEMO_LOAD_FAILURE. Сверьте SHA и SUCCESS, Trivy, deploy, smoke, обе ступени CI, archive и cleanup.
+
+### Проверить выпуск и очистку
 
 ```powershell
-$ci = @('-p','stock-analytics-ci','-f','docker-compose.ci.yml')
-$gid = docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro docker:29.10.2-cli stat -c '%g' /var/run/docker.sock
-if ($LASTEXITCODE -ne 0 -or "$gid" -notmatch '^[0-9]+$') { throw 'Проверьте Docker Socket' }
-$env:DOCKER_SOCKET_GID = "$gid"
-docker compose @ci up -d --no-deps --build jenkins
-if ($LASTEXITCODE -ne 0) { throw 'Проверьте сборку Jenkins' }
-docker compose @ci exec -T jenkins python3 --version
+$base = 'http://127.0.0.1:8001'
+$prodFilter = 'label=com.docker.compose.project=stock-analytics-prod'
+docker ps --filter $prodFilter --format '{{.Names}} {{.Image}} {{.Status}}'
+$appId = docker ps -q --filter $prodFilter --filter label=com.docker.compose.service=app
+if (!$appId) { throw 'Нет production app' }
+$expected = docker image inspect "ghcr.io/ivan3707/stock-analytics:$sha" --format '{{.Id}}'
+if ($LASTEXITCODE -or !$expected -or (docker inspect $appId --format '{{.Image}}') -ne $expected) { throw 'Не совпал ID' }
+if ((Invoke-RestMethod "$base/health").status -ne 'ok') { throw 'Ошибка health' }
+(Invoke-WebRequest "$base/docs" -UseBasicParsing).StatusCode
+(Invoke-RestMethod "$base/openapi.json").paths.PSObject.Properties.Name
+$response = Invoke-WebRequest "$base/api/v1/instruments?limit=1" -UseBasicParsing
+$requestId = $response.Headers['X-Request-ID'] | Select-Object -First 1
+if (!$requestId) { throw 'Нет request ID' }
+docker logs --since 2m $appId | Select-String -SimpleMatch $requestId
+(Invoke-WebRequest "$base/metrics" -UseBasicParsing).Content -split "\n" | Select-String '^http_requests_total'
+$q = [uri]::EscapeDataString('up{job="stock-analytics",environment="production"}')
+(Invoke-RestMethod "http://127.0.0.1:9090/api/v1/query?query=$q").data.result.value
+(Invoke-RestMethod 'http://127.0.0.1:3000/api/health').database
+$filter = 'label=com.docker.compose.project=stock-analytics-load'
+$left = docker ps -aq --filter $filter
+if ($LASTEXITCODE -or $left) { throw 'Проверьте load-контейнеры' }
+$volumes = docker volume ls -q --filter $filter
+if ($LASTEXITCODE -or $volumes) { throw 'Проверьте load volumes' }
+docker volume inspect stock-analytics-prod_postgres_data --format '{{.Name}}'
+$requestId
 ```
 
-Эквивалент для Linux из корня проекта после публикации того же коммита владельцем
+Ожидаются два healthy, Swagger 200, маршруты OpenAPI, метрики, последнее значение up равное 1 и база Grafana ok. В Grafana Explore → Loki подставьте полученный ID в `{service="stock-analytics",environment="production"} | json | request_id="REQUEST_ID"`. Общая внутренняя сеть после cleanup сохраняется.
 
-```sh
-export DOCKER_SOCKET_GID=$(stat -c '%g' /var/run/docker.sock)
-docker compose -p stock-analytics-ci -f docker-compose.ci.yml up -d --no-deps --build jenkins
-docker compose -p stock-analytics-ci -f docker-compose.ci.yml exec -T jenkins python3 --version
-```
+В Artifacts проверьте trivy.json и скачайте ZIP. Выполните первый блок PowerShell из раздела «12–16. Проверить assertions, артефакты, gate и cleanup» ниже. Сверьте metadata.sha с $sha, профиль CI, пустой failures, наличие JTL и HTML для 10 и 25 VU. Если сборка провалилась, сохраните диагностику до любых повторных запусков.
+
+## Этап 6
+
+Справочная инструкция для изолированных испытаний на подготовленном стенде. Параметры, результаты и ограничения приведены в [методике](docs/LOAD_TESTING.md). Не запускайте несколько сборок одновременно.
+
+### 1–3. Подготовка
+
+Выполните проверку, публикацию нового SHA и подготовку Jenkins согласно разделам выше и [этапу 4](#этап-4-jenkins-cicd-на-windows). На принятом стенде Python 3 в образе Jenkins уже установлен. Для повторной нагрузки на текущий опубликованный main используйте LOAD_ONLY.
 
 ### 4. Подготовить общую внутреннюю сеть
 
@@ -132,7 +187,7 @@ docker stats --no-stream
 
 В http://127.0.0.1:8080 выберите существующий job stock-analytics → Build with Parameters. LOAD_ONLY=false, ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock, LOAD_PROFILE=CI, DEMO_LOAD_FAILURE выключен. На первой загрузке обновлённого Jenkinsfile новые параметры могут появиться только после запуска. По умолчанию выбран CI. Проверяйте Checkout → Check Engines → Check GHCR Tag → Tests → Build → Trivy → Push → Deploy → Smoke Test → Load Test. Не используйте ROLLBACK_SHA для нагрузки. При rollback и DEMO_CRITICAL стадия пропускается.
 
-Запускайте Release только для нового SHA. [Результаты первого CI](docs/LOAD_TESTING.md#первый-ci) относятся к 9db1f4f. При попытке Stress повторная публикация изменила digest и нагрузка не стартовала. Не перезаписывайте старый тег для восстановления.
+Запускайте Release только для нового SHA. [Результаты первого CI](docs/LOAD_TESTING.md#первый-ci) относятся к 9db1f4f. При первой попытке Stress повторная публикация изменила digest и нагрузка не стартовала. Последующий Stress через LOAD_ONLY на 6303c9f выполнен, отказ gate подтверждён. Не перезаписывайте старый тег для восстановления.
 
 | Режим | Параметры сверх значений по умолчанию | После Checkout и Check Engines |
 |---|---|---|
@@ -257,9 +312,11 @@ Import-Csv "$out\summary.csv" | Where-Object label -eq 'All' |
     Format-Table users,rps,p90_ms,p95_ms,p99_ms,error_percent
 ```
 
-Заполните [таблицу и выводы](docs/LOAD_TESTING.md#как-интерпретировать-stress). Отделите первую ступень с нарушенным SLO от насыщения приложения или генератора. Ориентир дополнительной RAM — JMeter 350, WireMock 250, FastAPI 150 и PostgreSQL 100 МиБ, всего около 850 МиБ. Фактическое потребление Java превышает heap. Эти числа не гарантируют достаточного запаса.
+Сопоставьте с [результатами владельца](docs/LOAD_TESTING.md#как-интерпретировать-stress). Отделите первую ступень с нарушенным SLO от насыщения приложения или генератора. Ориентир дополнительной RAM — JMeter 350, WireMock 250, FastAPI 150 и PostgreSQL 100 МиБ, всего около 850 МиБ. Фактическое потребление Java превышает heap. Эти числа не гарантируют достаточного запаса.
 
-### 21–22. Безопасно показать отказ gate
+### 21–22. Дополнительная демонстрация отказа gate
+
+Этот шаг необязателен. Реальный Stress уже подтвердил отказ по p95 и архивацию.
 
 Выберите LOAD_ONLY=true, LOAD_PROFILE=CI и DEMO_LOAD_FAILURE=true. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock. Профиль не усиливается, применяется более строгий предел p95 0 мс. Ожидается FAILURE на Load Test. Проверьте фактическое превышение p95 в summary.json, доступность HTML, JTL и summary.csv даже при failure, затем повторите проверку cleanup и prod. Сбой скачивания, запуска или пустая выборка не подтверждают срабатывание порога. Снимите флаг для следующего выпуска. Провал теста после deploy не откатывает prod автоматически.
 
@@ -282,43 +339,13 @@ curl -fsS http://127.0.0.1:8001/health
 
 Этот раздел описывает базовую приёмку версии eb539b2. На этапе 6 используйте команды выше. В новой установке перед запуском мониторинга создайте сеть по шагу 4 этапа 6. Теперь между экспериментами ожидается дополнительный target load в состоянии DOWN.
 
-### 1. Проверить изменения локально
+### 1–2. Подготовить выпуск
 
-Выполняйте блоки по порядку из корня проекта в Windows PowerShell. Нужен основной Docker Desktop с Linux containers. На момент приёмки этапа 4 в prod после отката остался A (0.1.0), в main — 0.1.1. [Результаты владельца](docs/PROGRESS.md#практическая-приёмка-этапа-4-владельцем) включают блокировку Trivy, повторный deploy B после тайм-аутов GHCR и rollback. В A и B нет /metrics. Сначала выпустите новый SHA.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-git status --short --branch
-uv pip install --python .venv\Scripts\python.exe -r requirements.lock
-if ($LASTEXITCODE -ne 0) { throw 'Проверьте зависимости' }
-.\.venv\Scripts\ruff.exe check
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка Ruff' }
-.\.venv\Scripts\ruff.exe format --check
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка формата' }
-.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/unit
-if ($LASTEXITCODE -ne 0) { throw 'Ошибка тестов' }
-git diff --check
-```
-
-### 2. Опубликовать изменения и запустить Jenkins
-
-Команды Git выполняет владелец после просмотра изменений. Не добавляйте локальный trivy-report.json, .env, пароли и сертификаты. Убедитесь, что в индексе только файлы этапа 5.
+На принятом стенде используйте уже развёрнутый релиз. Для нового стенда подготовьте Jenkins по этапу 4 и выполните Release. Проверки локального кода описаны в [разделе тестов](#проверки).
 
 ```powershell
-git add -- .env.example pyproject.toml requirements.lock app tests/unit docker-compose.prod.yml docker-compose.monitoring.yml infrastructure/prometheus infrastructure/grafana infrastructure/loki infrastructure/alloy infrastructure/probes README.md docs
-git diff --cached --stat
-git diff --cached --check
-```
-
-```powershell
-git commit -m "feat: add application metrics, dashboards and centralized logs"
-if ($LASTEXITCODE -ne 0) { throw 'Коммит не создан' }
-git push origin main
-if ($LASTEXITCODE -ne 0) { throw 'Публикация не удалась' }
 $sha = git rev-parse HEAD
 ```
-
-В Jenkins запустите существующий job stock-analytics с пустым ROLLBACK_SHA, выключенным DEMO_CRITICAL и MOEX_TARGET=mock. Проверьте тесты, Trivy, push, deploy и smoke. Поиск и sync без WireMock не вызывайте. При тайм-ауте GHCR повторный deploy через ROLLBACK_SHA применим только к уже опубликованному и проверенному SHA.
 
 ### 3. Сверить релиз на Deploy Engine
 

@@ -107,7 +107,7 @@ def catalog_items(rows: list[dict], fallback: list[dict] | None = None) -> list[
         name = name.strip()
         if not 1 <= len(name) <= 255:
             raise ValueError("Invalid instrument name")
-        name.encode("utf-8")  # Reject unpaired surrogates before caching.
+        name.encode("utf-8")
         items.append(
             InstrumentItem(
                 ticker=ticker,

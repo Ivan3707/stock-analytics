@@ -1,4 +1,3 @@
-# Source after registry.sh. All lookups are local to the Deploy Engine.
 engine() { sh scripts/engine.sh deploy-engine "$@"; }
 
 refuse() {

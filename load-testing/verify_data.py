@@ -1,5 +1,3 @@
-"""Run via stdin in load-app, using that container's isolated database settings."""
-
 import json
 import os
 import sys

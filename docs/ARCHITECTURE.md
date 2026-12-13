@@ -1,45 +1,40 @@
 # Архитектура
 
 ## Приложение
-Простой модульный монолит: Router → Service → Repository → PostgreSQL; сервисы обращаются к MOEX Client и чистым функциям аналитики. FastAPI sync endpoints, SQLAlchemy 2.0 sync, HTTPX sync client с переиспользованием соединений и закрытием в lifespan. Один процесс Uvicorn. Сессия БД на запрос, транзакции в сервисе; не держать транзакцию открытой во время внешних HTTP-запросов. Не вводить абстрактные репозитории и DI-фреймворки.
+Stock Analytics — модульный монолит. Маршруты FastAPI проверяют параметры и передают управление сервисам. Сервисы координируют вызовы клиента ISS, функций аналитики и репозиториев. Репозитории выполняют запросы SQLAlchemy к PostgreSQL.
 
-## Основные файлы и каталоги
-```
+Один процесс Uvicorn обслуживает синхронные обработчики. Сессия БД ограничена запросом, транзакцией управляет сервис. HTTPX переиспользует соединения. При завершении приложения закрываются HTTP-клиент и пул подключений к БД.
+
+Ошибки преобразуются в [единый формат API](API.md#ошибки). Некорректные данные запроса дают 422, недоступность БД — 503, некорректный ответ ISS — 502, тайм-аут — 504. Неожиданные ошибки возвращают 500 без внутренних подробностей. Для поиска события в журнале клиент получает X-Request-ID.
+
+## Структура репозитория
+
+```text
 app/
-  main.py          # ASGI app.main:app
-  __main__.py      # python -m app
-  factory.py       # create_app, lifespan и обработчики ошибок
-  api/{router,dependencies,instruments,candles,analytics,health}.py
-  core/{config,exceptions,logging,metrics}.py
-  db/{base,session}.py
-  models/{instrument,candle}.py
-  schemas/{instrument,candle,analytics,common}.py
-  repositories/{instrument,candle}.py
-  services/{instrument,candle,analytics}.py
-  integrations/moex/{client,parser,rate_limiter,cache}.py
-  analytics/{indicators,statistics,interpretation}.py
-migrations/versions/
-tests/{unit,integration}/
-infrastructure/{jenkins,prometheus,grafana,loki,alloy,probes,jmeter,wiremock}/
-load-testing/{stock-analytics.jmx,run_profile.py,verify_data.py,check_thresholds.py}
-scripts/{deploy,rollback,smoke_test,load-test,publish,release-image}.sh
-scripts/ghcr.py
-docs/
-Dockerfile
-docker-compose.yml
-docker-compose.prod.yml
-docker-compose.{ci,ci-test,test,monitoring,load}.yml
-Jenkinsfile
-alembic.ini
-pyproject.toml
-requirements.lock
-.env.example
-.gitignore
-.dockerignore
-AGENTS.md
+  main.py                              запуск Uvicorn и ASGI-объект app.main:app
+  factory.py                           фабрика create_app и жизненный цикл
+  api/, schemas/                       маршруты и модели запросов и ответов
+  core/, db/, models/                  настройки, ошибки, метрики, БД и ORM
+  services/, repositories/             прикладные операции и доступ к данным
+  integrations/moex/                   клиент ISS, разбор, кэш и лимитер
+  analytics/                           индикаторы, статистика и интерпретация
+migrations/versions/                   миграции Alembic
+tests/{unit,integration}/              модульные и интеграционные тесты
+infrastructure/
+  jenkins/, jmeter/, wiremock/         образы и синтетические данные
+  prometheus/, grafana/, loki/         сбор метрик, панели и хранилище логов
+  alloy/, probes/                      доставка событий и проверки готовности
+load-testing/                          JMX, запуск профилей, проверка данных и порогов
+scripts/                               сборка, публикация, deploy, rollback и проверки
+docs/                                  техническая документация
+Dockerfile, Dockerfile.test            приложение и тестовый образ
+docker-compose.yml                     локальный запуск
+docker-compose.{test,ci,ci-test}.yml   тестовая БД, Jenkins и тесты в DinD
+docker-compose.{prod,load,monitoring}.yml
+Jenkinsfile, alembic.ini, pyproject.toml, requirements.lock
+.env.example, .dockerignore, Dockerfile.test.dockerignore, .gitignore, .gitattributes
 README.md
 ```
-Runtime использует Python 3.12. Настройки Ruff и pytest находятся в pyproject.toml, версии зависимостей закреплены в requirements.lock.
 
 ## БД
 `instruments`: id BIGINT identity PK; ticker VARCHAR(36) NOT NULL UNIQUE; name VARCHAR(255) NOT NULL; currency VARCHAR(3) NOT NULL; board VARCHAR(12) NOT NULL (TQBR); created_at, updated_at TIMESTAMPTZ NOT NULL; last_synced_at TIMESTAMPTZ NULL.
@@ -49,20 +44,29 @@ Runtime использует Python 3.12. Настройки Ruff и pytest на
 
 ## MOEX
 Официальная документация: https://docshub.moex.com/docs/protocols/ISS . Base URL https://iss.moex.com/iss, stock/shares/TQBR, interval=24.
-- Справочник: `/engines/stock/markets/shares/boards/TQBR/securities.json`, `iss.meta=off`, `iss.only=securities`; извлечь SECID, SHORTNAME/SECNAME, BOARDID, CURRENCYID, SECTYPE при наличии. Подтвердить реальные имена/наличие полей и способ фильтрации обыкновенных/привилегированных акций по документации или предоставленному владельцем образцу. Если нужного поля нет — использовать проверенные данные справочника/метаданных, не угадывать тип или валюту. Нормализовать SUR → RUB. Фильтрация каталога локально по регистронезависимому совпадению тикера/названия.
+- Справочник запрашивается по пути `/engines/stock/markets/shares/boards/TQBR/securities.json`. Клиент отбирает строки TQBR с SECTYPE 1 или 2, читает SECID, SHORTNAME или SECNAME и CURRENCYID. При нехватке полей используются дополнительные метаданные. Валюта SUR нормализуется в RUB. Поиск по тикеру или названию выполняется локально без учёта регистра.
 - Свечи: `/engines/stock/markets/shares/boards/TQBR/securities/{ticker}/candles.json`, interval=24, from, till, start, iss.meta=off, iss.only=candles, candles.columns=begin,open,high,low,close,volume. Парсить columns + data по названиям полей. begin → дата. Не принимать некорректные данные или тихо пропускать повреждённые строки. Пагинация start += len(data) до пустой страницы либо достоверного конца по cursor; максимум 20 страниц на загрузку, при достижении без подтверждения конца — ошибка, без частичного сохранения. Каталог также пагинировать, если требуется источником.
 - Период sync до 366 календарных дней включительно, исключить текущую московскую дату (консервативное правило завершённости). Не загружать будущие даты. Пустой валидный диапазон у известного тикера допустим: zero candles, без вымышленных данных.
 - MOEX live: только поиск (при промахе кэша) и sync обращаются наружу. Общий потокобезопасный лимитер: не чаще 1 старта HTTP-запроса за секунду, не более одного внешнего запроса одновременно, одна sync-операция одновременно (при занятости 429); все страницы и retries через лимитер. Это наш консервативный лимит, не официальная гарантия MOEX.
 - Кэш каталога 3600 с, успешных sync по ключу (ticker,date_from,date_to) 900 с, максимум 256 записей. TTL монотонный, потокобезопасный; повторный идентичный sync без внешнего запроса, данные уже в БД. Не кэшировать ошибки; предотвращать stampede каталога. БД — постоянное хранилище, остальные методы не обращаются к MOEX.
 - Connect 3 с, read 10 с, общий бюджет операции 60 с (включает ожидания и retries; не начинать запрос за пределами бюджета, ограничивать timeout остатком). До двух повторов сетевых/временных 5xx с паузами 2,4 с и jitter. 400/404 без повторов; 401/403 — общий cooldown 15 мин; 429 — cooldown по Retry-After (секунды/HTTP date), иначе 60 с; при 3 последовательных временных сбоях — cooldown 60 с. Не ждать дольше бюджета; вернуть ошибку с Retry-After, если применимо. Некорректный JSON/схема → 502. Состояние лимитера/кэша локально в одном процессе. Не обходить блокировки.
-- Не запускать реальные запросы агентом. Проверку формата и доступности выполнит владелец небольшим числом запросов. До неё интеграция считается неподтверждённой. Учитывать задержку бесплатных данных и условия использования.
-- Mock: `MOEX_MODE=mock`, только локальный WireMock (явный разрешённый адрес mock-окружения, без redirects/fallback к live); disable sync cache/rate limiter/ограничение одной sync только в mock-режиме. Каталог можно кэшировать. Каждый нагрузочный POST выполняет реальный UPSERT. В тестовом окружении отдельная БД/volume, чтобы синтетические котировки не попали в обычные данные.
+- В режиме `mock` клиент принимает только локальные адреса с явным портом. На нагрузочном стенде используется WireMock без перехода к внешнему ISS. Ограничения частоты live и кэш синхронизации отключены, кэш каталога сохраняется. Каждый успешный POST выполняет UPSERT в отдельной БД.
 
 ## Конфигурация
 pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, LOG_LEVEL, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, MOEX_BASE_URL, MOEX_MODE, MOEX_CONNECT_TIMEOUT=3, MOEX_READ_TIMEOUT=10, MOEX_OPERATION_TIMEOUT=60, MOEX_REQUEST_INTERVAL=1.0, MOEX_MAX_RETRIES=2, MOEX_MAX_PAGES=20, MOEX_CATALOG_TTL=3600, MOEX_SYNC_TTL=900, MOEX_SYNC_CACHE_SIZE=256, MOEX_SYNC_MAX_DAYS=366. Для дополнительного доверенного CA есть MOEX_CA_FILE. Compose мониторинга требует GRAFANA_ADMIN_USER и GRAFANA_ADMIN_PASSWORD. Jenkins задаёт IMAGE_TAG. Не хранить секреты; `.env.example` без реальных паролей. Валидировать live rate не ниже 1 секунды. Не логировать URL с credentials.
 
-## Инфраструктура этапа 4
-Один ноутбук Windows с Docker Desktop и WSL 2. Jenkins (один executor) и привилегированный DinD работают на основном Engine. Jenkins обращается к DinD через TLS по внутренней сети и к Docker Desktop через Unix socket. Два хранилища образов и два ID Engine, общее ядро. SSH не используется. Исходные требования [Б2 и В3](REQUIREMENTS.md) об отдельных машинах требуют согласования с преподавателем.
+## Сети и выпуск
+
+На проверенном стенде один компьютер с Docker Desktop и WSL 2. Основной Engine обслуживает Jenkins, привилегированный DinD, production, мониторинг и нагрузочный проект. Сборочный Engine работает внутри DinD. У движков разные ID и хранилища образов, аппаратные ресурсы общие.
+
+| Сеть | Назначение |
+|---|---|
+| stock-analytics-ci-management | Jenkins и DinD, взаимная проверка TLS на порту 2376 |
+| stock-analytics-prod-app | Рабочие app, db и подключение Prometheus |
+| stock-analytics-monitoring-net | Внутренний обмен компонентов мониторинга |
+| stock-analytics-load-internal | Нагрузочные сервисы и Prometheus, внутренний bridge без внешней маршрутизации |
+
+Jenkins подключается к основному Engine через Unix-сокет. Для локального запуска и интеграционных тестов используются отдельные проекты Compose. [Руководство по развёртыванию](DEPLOYMENT.md) описывает подготовку сетей и порядок запуска.
 
 1. Checkout доверенной main. В DinD передаётся контекст сборки. Runner Python 3.12 и PostgreSQL с tmpfs работают в изолированной сети. После Ruff и двух наборов pytest тестовый проект удаляется даже при ошибке.
 2. DinD собирает runtime с полным SHA. Jenkins сканирует временный архив этого образа через Trivy. CRITICAL или ошибка сканера блокирует публикацию. Jenkins хранит JSON-отчёт. Передача на Deploy Engine только через GHCR.

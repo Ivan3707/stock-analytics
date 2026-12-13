@@ -14,7 +14,6 @@ def find(session: Session, ticker: str) -> Instrument | None:
 
 def page(session: Session, limit: int, offset: int) -> tuple[list[Instrument], int]:
     stats = select(func.count().label("total")).select_from(Instrument).subquery()
-    # PostgreSQL expects OFFSET to fit in a bigint.
     paged = (
         select(Instrument.id)
         .order_by(Instrument.ticker)

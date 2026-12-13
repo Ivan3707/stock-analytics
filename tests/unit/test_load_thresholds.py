@@ -60,7 +60,7 @@ def test_valid_jtl_and_nearest_rank(tmp_path):
 @pytest.mark.parametrize("errors", [1, 2])
 def test_assertion_failure_and_timeout(errors):
     rows = samples()
-    rows[0]["success"] = "false"  # HTTP 200 with failed JSON assertion
+    rows[0]["success"] = "false"
     if errors == 2:
         rows[1].update(
             success="false", responseCode="Non HTTP response code: SocketTimeoutException"

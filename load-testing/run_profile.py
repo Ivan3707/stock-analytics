@@ -1,5 +1,3 @@
-"""Run one sequential profile. Jenkins invokes the gate after checking PostgreSQL."""
-
 import csv
 import re
 import subprocess
@@ -76,7 +74,6 @@ def step(folder, users, info):
             raise ValueError("Invalid scheduler epoch")
         info.update(select_window(folder, epoch + 1000 * ramp, hold))
     except (OSError, ValueError, csv.Error):
-        # A partial run can have usable samples, but no measurable steady window.
         raw = folder / "raw.jtl"
         read_jtl(raw)
         info["diagnostic_report"] = run(
@@ -91,7 +88,6 @@ def step(folder, users, info):
         90,
     )
     rows = read_jtl(folder / "results.jtl")
-    # Reject interrupted runs even if JMeter returned zero.
     complete = (
         ok
         and report

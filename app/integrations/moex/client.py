@@ -181,7 +181,6 @@ class MoexClient:
                         message=f"MOEX HTTP response status={status}",
                     )
                 if status in {401, 403, 429}:
-                    # Preserve the shared cooldown even if headers arrived after the deadline.
                     cooldown = _retry_after(response.headers) if status == 429 else 900
                     error = ApiError(504 if monotonic() >= deadline else 503)
                     return None, error, False, cooldown

@@ -7,7 +7,6 @@ FROM python-base AS dependencies
 
 WORKDIR /build
 COPY pyproject.toml requirements.lock ./
-# Select the runtime requirements and constrain the complete install to the existing lock.
 RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']))" > /tmp/runtime-requirements.txt \
     && python -m pip --disable-pip-version-check install --no-cache-dir --only-binary=:all: \
         --prefix=/install --constraint requirements.lock --requirement /tmp/runtime-requirements.txt
@@ -25,4 +24,4 @@ COPY alembic.ini ./
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["/bin/sh", "-ec", "python -m alembic upgrade head && exec python -m app"]
+CMD ["/bin/sh", "-ec", "python -m alembic upgrade head && exec python -m app.main"]

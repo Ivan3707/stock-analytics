@@ -40,7 +40,6 @@ class RateLimiter:
         finally:
             self.lock.release()
 
-    # Called only while a permit is held.
     def record(self, *, temporary_failure: bool, cooldown: int | None) -> int | None:
         self.failures = self.failures + 1 if temporary_failure else 0
         if self.failures >= 3:

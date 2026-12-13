@@ -1,5 +1,3 @@
-"""Validate JMeter CSV, select the steady window and enforce the release SLO."""
-
 import csv
 import json
 import sys

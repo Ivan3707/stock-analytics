@@ -8,8 +8,6 @@ BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2.5, 5, 10, 3
 
 
 class Metrics:
-    """One registry per FastAPI application, shared by its worker threads."""
-
     def __init__(self):
         registry = self.registry = CollectorRegistry()
         self.requests = Counter(

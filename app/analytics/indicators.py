@@ -49,6 +49,5 @@ def rsi(close: Series, period: int) -> Series:
 def macd(close: Series, fast: int, slow: int, signal: int) -> tuple[Series, Series, Series]:
     line = ema(close, fast) - ema(close, slow)
     signal_line = np.full(close.size, np.nan)
-    # Seed with the first signal-period values of the available MACD.
     signal_line[slow - 1 :] = ema(line[slow - 1 :], signal)
     return line, signal_line, line - signal_line

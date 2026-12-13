@@ -1,5 +1,3 @@
-"""Read-only GHCR preflight. Never log response bodies or credentials."""
-
 import base64
 import json
 import os
@@ -53,7 +51,6 @@ def check(tag, user, password):
     errors = json.loads(data)["errors"]
     if not isinstance(errors, list) or len(errors) != 1 or errors[0]["code"] != "MANIFEST_UNKNOWN":
         reject("manifest", status)
-    # A hidden repository or insufficient token scope must not count as absence.
     status, data = get(f"{ROOT}/tags/list?n=1", auth)
     if status != 200:
         reject("repository", status)

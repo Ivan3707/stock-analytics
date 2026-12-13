@@ -1,4 +1,3 @@
-# Sourced by publish and deploy. Run from the repository root.
 set +x
 set -eu
 : "${IMAGE_TAG:?Missing Git SHA}"

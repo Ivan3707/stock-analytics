@@ -18,7 +18,6 @@ def test_all_statistics_with_hand_computed_values():
         low=[95, 115, 85, 101],
         volume=[100, 200, 300, 350],
     )
-    # Returns 20%, -25%, 20%; sample variance 0.0675 with mean 0.05.
     assert result == pytest.approx(
         {
             "return_percent": 8,

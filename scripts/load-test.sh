@@ -9,7 +9,6 @@ load() {
 }
 network=stock-analytics-load-internal
 output=load-testing/results
-# Compose parses the file even for ps/down. Only 'run' creates containers.
 export LOAD_DB_PASSWORD=unused
 check_network() {
     [ "$(engine network inspect --format '{{.Internal}} {{.Driver}}' "$network")" = 'true bridge' ] ||

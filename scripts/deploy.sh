@@ -10,7 +10,6 @@ prod config --quiet
 login deploy-engine
 prod pull
 local_image
-# Preserve the existing database container and its volume, including on rollback.
 prod up -d --no-build --no-recreate --pull never --wait --wait-timeout 180 db
 current=$(production_id)
 recreate=

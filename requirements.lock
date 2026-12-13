@@ -38,6 +38,8 @@ mako==1.4.3
     # via alembic
 markupsafe==3.0.4
     # via mako
+numpy==2.2.6
+    # via stock-analytics (pyproject.toml)
 packaging==26.4
     # via pytest
 pluggy==1.7.0

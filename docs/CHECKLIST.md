@@ -7,7 +7,7 @@
 | А1 | GitHub repo | TODO | URL, commit |
 | А2 | PostgreSQL, миграции, запись/чтение | IMPLEMENTED | SQL наката и отката сгенерирован. PostgreSQL-тесты ожидают запуска |
 | А3 | Docker Compose все компоненты | TODO | compose config/up/ps |
-| А4 | OpenAPI/Swagger | VERIFIED | Unit-тест проверил `/docs`, `/openapi.json` и схемы ошибок этапа 1 |
+| А4 | OpenAPI/Swagger | VERIFIED | Unit-тесты проверили `/docs`, `/openapi.json`, параметры индикаторов и схемы ошибок |
 | А5 | env, .gitignore, без секретов | VERIFIED | Настройки читаются из окружения, `.env` игнорируется, в `.env.example` нет пароля |
 | Б1 | Jenkins CI/CD | TODO | Jenkinsfile, успешный run |
 | Б2 | Две отдельные машины | TODO | схема, hostnames, запуск |
@@ -31,10 +31,10 @@
 
 ## Функциональные критерии
 - [ ] F1–F3 — IMPLEMENTED. Поиск, sync и чтение покрыты unit-тестами с подменами. Проверки PostgreSQL и живого каталога ожидают запуска.
-- [ ] F4–F6 — TODO. Индикаторы, статистика, сводка.
+- [x] F4–F6 — VERIFIED в unit-тестах. SMA, EMA, RSI, MACD, восемь статистик, сводка и контракты аналитических методов проверены на известных наборах и подменённых зависимостях. Проверка на PostgreSQL входит в интеграционный набор.
 - [x] F7, часть этапа 1 — VERIFIED. Unit-тесты подтвердили контракт healthcheck и Swagger/OpenAPI. Проверка healthcheck на реальной PostgreSQL входит в интеграционный набор.
 - [ ] F7, метрики — TODO.
 - [x] MOEX-клиент — VERIFIED в unit-тестах. Проверены парсинг, пагинация, лимит, повторы, cooldown и кэширование на подменённых ответах.
 - [ ] MOEX ISS — ручная сверка реального каталога и свечей ожидает запуска.
-- [x] Ruff и 59 unit-тестов — VERIFIED.
-- [ ] Интеграция PostgreSQL с подменённым MOEX — IMPLEMENTED. Пять тестов обнаружены Pytest, запуск ожидает отдельной PostgreSQL.
+- [x] Ruff и 131 unit-тест — VERIFIED.
+- [ ] Интеграция PostgreSQL с подменённым MOEX и аналитический API — IMPLEMENTED. Пять сценариев бэкенда и два сценария аналитики ожидают запуска на отдельной PostgreSQL.

@@ -9,11 +9,20 @@ from app.models import Candle
 from app.schemas.candle import DateRange
 
 
-def page(session: Session, instrument_id: int, period: DateRange, limit: int, offset: int):
-    within_range = (
+def _within_range(instrument_id: int, period: DateRange):
+    return (
         Candle.instrument_id == instrument_id,
         Candle.date.between(period.date_from, period.date_to),
     )
+
+
+def for_period(session: Session, instrument_id: int, period: DateRange) -> list[Candle]:
+    statement = select(Candle).where(*_within_range(instrument_id, period)).order_by(Candle.date)
+    return list(session.scalars(statement))
+
+
+def page(session: Session, instrument_id: int, period: DateRange, limit: int, offset: int):
+    within_range = _within_range(instrument_id, period)
     stats = (
         select(
             func.count().label("total"),

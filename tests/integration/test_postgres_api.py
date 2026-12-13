@@ -1,5 +1,6 @@
 import os
 from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -188,3 +189,79 @@ def test_migration_downgrade(database):
         command.downgrade(config, "base")
         assert not inspect(connection).has_table("instruments")
         assert not inspect(connection).has_table("candles")
+
+
+def test_analytics_uses_the_entire_saved_range_without_warmup_or_moex(api):
+    client, calls, _, sessions = api
+    start = date(2025, 1, 1)
+    with sessions.begin() as session:
+        saved = Instrument(ticker="SBER", name="Сбербанк", currency="RUB", board="TQBR")
+        session.add(saved)
+        session.flush()
+        for index in reversed(range(122)):
+            day = start + timedelta(days=index + (index >= 50))
+            price = Decimal(5000 if index in (0, 121) else 100 + index)
+            session.add(
+                Candle(
+                    instrument_id=saved.id,
+                    date=day,
+                    open=price,
+                    high=price + 1,
+                    low=price - 1,
+                    close=price,
+                    volume=200 if index == 120 else 100,
+                )
+            )
+
+    last = start + timedelta(days=121)
+    dates = {"date_from": "2025-01-02", "date_to": last.isoformat()}
+    indicators = client.get(
+        f"{BASE}/sber/indicators",
+        params=dates | {"sma_short": 2, "sma_long": 3},
+    )
+    statistics = client.get(f"{BASE}/sber/statistics", params=dates)
+    analysis = client.get(f"{BASE}/sber/analysis", params=dates)
+    assert indicators.status_code == statistics.status_code == analysis.status_code == 200
+    series = indicators.json()
+    assert series["candles_count"] == len(series["items"]) == 120
+    assert series["actual_date_from"] == dates["date_from"]
+    assert series["actual_date_to"] == dates["date_to"]
+    assert series["items"][0]["sma_short"] is None
+    assert series["items"][1]["sma_short"] == 101.5
+    assert series["items"][-1]["sma_long"] == 219
+    assert str(start + timedelta(days=50)) not in {row["date"] for row in series["items"]}
+
+    stats = statistics.json()
+    assert stats["return_percent"] == pytest.approx((220 / 101 - 1) * 100)
+    assert stats["max_price"] == 221
+    assert stats["min_price"] == 100
+    assert stats["average_price"] == 160.5
+    assert stats["max_drawdown_percent"] == 0
+    assert stats["volume_change_percent"] == 100
+    summary = analysis.json()
+    assert summary["as_of"] == dates["date_to"]
+    assert summary["price"] == 220
+    assert summary["indicators"]["sma_20"] == 210.5
+    assert summary["indicators"]["sma_50"] == 195.5
+    assert summary["trend"] == "bullish"
+    assert summary["market_state"] == "overbought"
+    assert summary["momentum"] == "neutral"
+    assert summary["volume_activity"] == "high"
+    assert summary["statistics"] == {key: stats[key] for key in summary["statistics"]}
+    assert calls == []
+    with sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Candle)) == 122
+        assert session.scalar(select(Instrument.last_synced_at)) is None
+
+
+def test_analytics_distinguishes_empty_range_and_missing_ticker(api):
+    client, calls, _, sessions = api
+    with sessions.begin() as session:
+        session.add(Instrument(ticker="SBER", name="Сбербанк", currency="RUB", board="TQBR"))
+    for endpoint in ("indicators", "statistics", "analysis"):
+        empty = client.get(f"{BASE}/SBER/{endpoint}", params=DATES)
+        unknown = client.get(f"{BASE}/UNKNOWN/{endpoint}", params=DATES)
+        assert empty.status_code == unknown.status_code == 404
+        assert empty.json()["error"]["code"] == "CANDLES_NOT_FOUND"
+        assert unknown.json()["error"]["code"] == "INSTRUMENT_NOT_FOUND"
+    assert calls == []

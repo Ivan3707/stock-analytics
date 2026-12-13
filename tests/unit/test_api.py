@@ -115,7 +115,7 @@ def test_health_and_sanitized_errors(api, failure, expected):
     assert not calls
 
 
-def test_openapi_documents_stage_one_and_error_schema(api):
+def test_openapi_documents_endpoints_and_error_schema(api):
     client, _, calls = api
     assert client.get("/docs").status_code == 200
     schema = client.get("/openapi.json").json()
@@ -126,6 +126,9 @@ def test_openapi_documents_stage_one_and_error_schema(api):
         f"{BASE}/{{ticker}}",
         f"{BASE}/{{ticker}}/candles",
         f"{BASE}/{{ticker}}/sync",
+        f"{BASE}/{{ticker}}/indicators",
+        f"{BASE}/{{ticker}}/statistics",
+        f"{BASE}/{{ticker}}/analysis",
     }
     for path, methods in schema["paths"].items():
         operation = next(iter(methods.values()))

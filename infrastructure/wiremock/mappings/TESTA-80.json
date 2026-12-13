@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/iss/engines/stock/markets/shares/boards/TQBR/securities/TESTA/candles.json",
+    "queryParameters": {
+      "iss.meta": {
+        "equalTo": "off"
+      },
+      "iss.only": {
+        "equalTo": "candles"
+      },
+      "start": {
+        "equalTo": "80"
+      },
+      "interval": {
+        "equalTo": "24"
+      },
+      "from": {
+        "equalTo": "2025-01-06"
+      },
+      "till": {
+        "equalTo": "2025-04-25"
+      },
+      "candles.columns": {
+        "equalTo": "begin,open,high,low,close,volume"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "bodyFileName": "end.json"
+  }
+}

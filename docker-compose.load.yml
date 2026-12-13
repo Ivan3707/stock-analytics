@@ -1,0 +1,73 @@
+name: stock-analytics-load
+
+x-db: &db
+  POSTGRES_DB: stock_analytics_load_test
+  POSTGRES_USER: stock_load
+  POSTGRES_PASSWORD: ${LOAD_DB_PASSWORD:?Missing temporary load password}
+
+x-health: &health
+  interval: 3s
+  timeout: 4s
+  retries: 20
+  start_period: 15s
+
+services:
+  load-db:
+    image: postgres:17-bookworm
+    environment: *db
+    volumes:
+      - load_data:/var/lib/postgresql/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "stock_load", "-d", "stock_analytics_load_test"]
+
+  wiremock:
+    build: ./infrastructure/wiremock
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+    command: ["--no-request-journal", "--disable-banner"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/__admin/health"]
+
+  load-app:
+    image: ghcr.io/ivan3707/stock-analytics:${IMAGE_TAG:?Missing release SHA}
+    pull_policy: never
+    environment:
+      <<: *db
+      POSTGRES_HOST: load-db
+      POSTGRES_PORT: "5432"
+      APP_ENV: load
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8000"
+      MOEX_MODE: mock
+      MOEX_BASE_URL: http://wiremock:8080/iss
+      MOEX_CA_FILE: ""
+    depends_on:
+      load-db:
+        condition: service_healthy
+      wiremock:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  jmeter:
+    build:
+      context: ./load-testing
+      dockerfile: ../infrastructure/jmeter/Dockerfile
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "test -x /opt/jmeter/bin/jmeter && test -w /work/results && test -s /work/stock-analytics.jmx"]
+
+networks:
+  default:
+    name: stock-analytics-load-internal
+    external: true
+volumes:
+  load_data:

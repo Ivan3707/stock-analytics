@@ -4,7 +4,239 @@
 
 [Требования](docs/REQUIREMENTS.md) · [Архитектура](docs/ARCHITECTURE.md) · [API](docs/API.md) · [План](docs/ROADMAP.md) · [Чек-лист](docs/CHECKLIST.md) · [Прогресс](docs/PROGRESS.md)
 
+## Этап 6
+
+Этап 5 принят владельцем на [eb539b2](docs/PROGRESS.md#практическая-приёмка-этапа-5-владельцем). Ниже порядок проверки JMeter на одном ноутбуке. Подробности расчётов, структура результатов и пустая таблица для замеров приведены в [методике](docs/LOAD_TESTING.md). На время эксперимента не запускайте другие сборки и профили. Один контейнер JMeter на общем ноутбуке не выполняет формальное требование об отдельной машине.
+
+### 1–3. Проверить и опубликовать изменения
+
+Владелец выполняет команды из корня проекта в Windows PowerShell. Нужны рабочие Jenkins, DinD, prod, Docker Desktop и настроенные credentials этапа 4. Сначала проверьте локальный код.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+git status --short --branch
+.\.venv\Scripts\ruff.exe check
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка Ruff' }
+.\.venv\Scripts\ruff.exe format --check
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка форматирования' }
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/unit
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка unit-тестов' }
+```
+
+Подготовьте только файлы этапа 6. Проверьте индекс. Локальный trivy-report.json, .env, пароли и результаты замеров не публикуются.
+
+```powershell
+git add -- .gitignore .dockerignore Dockerfile.test Dockerfile.test.dockerignore Jenkinsfile docker-compose.load.yml docker-compose.monitoring.yml infrastructure/jmeter infrastructure/wiremock infrastructure/prometheus infrastructure/alloy infrastructure/grafana/dashboards load-testing scripts/load-test.sh tests/unit/test_load_thresholds.py tests/unit/test_load_fixtures.py README.md docs
+git diff --cached --stat
+git diff --cached --check
+```
+
+После просмотра изменений:
+
+```powershell
+git commit -m "feat: add isolated JMeter load profiles and post-deploy quality gate"
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте коммит' }
+git push origin main
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте публикацию' }
+$sha = git rev-parse HEAD
+```
+
+### 4. Подготовить общую внутреннюю сеть
+
+В PowerShell проверьте, что активен Docker Desktop, а не DinD. Ожидается ID основного Engine из PROGRESS, если он не был пересоздан. Эту подготовку выполняют также перед первым запуском мониторинга в новой установке. Pipeline создаёт сеть самостоятельно, когда мониторинг отключён.
+
+```powershell
+docker info --format '{{.ID}}'
+$net = 'stock-analytics-load-internal'
+$networks = docker network ls --format '{{.Name}}'
+if ($LASTEXITCODE -ne 0) { throw 'Недоступен Deploy Engine' }
+if ($networks -notcontains $net) {
+    docker network create --driver bridge --internal $net
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать сеть' }
+}
+$mode = docker network inspect $net --format '{{.Internal}} {{.Driver}}'
+if ($LASTEXITCODE -ne 0 -or $mode -ne 'true bridge') { throw 'Нужна внутренняя bridge-сеть' }
+docker network inspect $net --format '{{range .Containers}}{{println .Name}}{{end}}'
+```
+
+Между запусками в этой сети ожидается только Prometheus либо ни одного контейнера. При чужих участниках или неправильном типе сети остановитесь и проверьте её происхождение. Общая сеть не удаляется при cleanup.
+
+### 5–6. Обновить мониторинг и проверить Grafana
+
+В том же PowerShell укажите ранее созданную учётную запись Grafana. Для ранее принятого Docker Desktop путь containerd уже известен. При смене машины повторите диагностику из раздела этапа 5.
+
+```powershell
+$mon = @('-p','stock-analytics-monitoring','-f','docker-compose.monitoring.yml')
+$cred = Get-Credential -UserName 'admin' -Message 'Действующий администратор Grafana'
+$env:GRAFANA_ADMIN_USER = $cred.UserName
+$env:GRAFANA_ADMIN_PASSWORD = $cred.GetNetworkCredential().Password
+Remove-Variable cred
+$env:CADVISOR_CONTAINERD_SOCKET = '/run/containerd/containerd.sock'
+docker compose @mon config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте Compose' }
+docker compose @mon up -d --wait --wait-timeout 240
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте сервисы мониторинга' }
+docker compose @mon exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка Prometheus' }
+docker compose @mon exec -T alloy /bin/alloy validate /etc/alloy/config.alloy
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка Alloy' }
+docker compose @mon up -d --no-deps --force-recreate --wait --wait-timeout 180 prometheus alloy
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте конфигурации после пересоздания' }
+docker compose @mon ps
+Remove-Item Env:GRAFANA_ADMIN_PASSWORD,Env:GRAFANA_ADMIN_USER -ErrorAction SilentlyContinue
+```
+
+Это разовая перезагрузка изменённых конфигураций с сохранением томов. Jenkins не перезапускает мониторинг. Обновите страницу Grafana после очередного цикла provisioning. Проверьте переключатель environment в Application и панели Load в Infrastructure. Если JSON на bind mount не обновился, повторно задайте credentials и пересоздайте только grafana с --no-deps --force-recreate.
+
+```powershell
+function Show-StockTargets {
+    (Invoke-RestMethod 'http://127.0.0.1:9090/api/v1/targets').data.activeTargets |
+        Select-Object scrapeUrl,health,@{Name='Environment';Expression={$_.labels.environment}},lastError
+}
+Show-StockTargets
+```
+
+Откройте http://127.0.0.1:9090/targets и http://127.0.0.1:3000. До теста ожидаются production и cAdvisor UP, load DOWN. Во время замера должны быть UP все три.
+
+### 7. Запустить Jenkins CI
+
+Сохраните состояние prod перед запуском. Во время обычного deploy контейнер app может смениться.
+
+```powershell
+$base = 'http://127.0.0.1:8001'
+$prodVolume = 'stock-analytics-prod_postgres_data'
+$created = docker volume inspect $prodVolume --format '{{.CreatedAt}}'
+Invoke-RestMethod "$base/health"
+docker stats --no-stream
+```
+
+В http://127.0.0.1:8080 выберите существующий job stock-analytics → Build with Parameters. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock, LOAD_PROFILE=CI, DEMO_LOAD_FAILURE выключен. На первой загрузке обновлённого Jenkinsfile новые параметры могут появиться только после запуска. По умолчанию выбран CI. Проверяйте Checkout → Tests → Build → Trivy → Push → Deploy → Smoke Test → Load Test. Не используйте ROLLBACK_SHA для нагрузки. При rollback и DEMO_CRITICAL стадия пропускается.
+
+### 8–11. Проверить изоляцию, WireMock и запись
+
+Пока выполняется Load Test, во втором PowerShell проверьте четыре контейнера. Не вызывайте sync вручную во время измерения.
+
+```powershell
+$filter = 'label=com.docker.compose.project=stock-analytics-load'
+docker ps --filter $filter --format '{{.Names}} {{.Status}} {{.Networks}} {{.Ports}}'
+docker network inspect stock-analytics-load-internal --format '{{.Internal}} {{range .Containers}}{{println .Name}}{{end}}'
+$loadApp = docker ps -q --filter $filter --filter label=com.docker.compose.service=load-app
+$mock = docker ps -q --filter $filter --filter label=com.docker.compose.service=wiremock
+$loadDb = docker ps -q --filter $filter --filter label=com.docker.compose.service=load-db
+docker inspect --format '{{.Config.Image}} {{range .Mounts}}{{.Destination}} {{end}}' $loadApp
+docker exec $loadApp printenv MOEX_MODE MOEX_BASE_URL MOEX_CA_FILE
+docker exec $mock curl -fsS http://127.0.0.1:8080/__admin/health
+docker exec $loadDb psql -U stock_load -d stock_analytics_load_test -c 'SELECT count(*) AS instruments FROM instruments; SELECT count(*) AS candles, count(DISTINCT (instrument_id,date)) AS unique_candles FROM candles; SELECT relname,n_tup_upd FROM pg_stat_user_tables;'
+```
+
+У каждого сервиса единственная сеть stock-analytics-load-internal, нет опубликованных портов и Docker Socket. У load-app тот же SHA, mock, http://wiremock:8080/iss и пустой путь CA. Выводите только указанные переменные. Не проверяйте изоляцию запросом на биржу. В Console Output проверьте сообщения TESTA–TESTD о страницах 80 + 0, начальных четырёх sync и 320 уникальных свечах. После прогрева счётчик обновлений candles растёт, физическое число строк остаётся 320.
+
+### 12–16. Проверить assertions, артефакты, gate и cleanup
+
+В Jenkins откройте Build → Artifacts и скачайте весь ZIP, включая каталоги report. Извлеките его в отдельный каталог. Не открывайте только index.html без соседних файлов JS и CSS. Для каждого прогона используйте отдельное имя каталога. В первом PowerShell:
+
+```powershell
+$zip = Read-Host 'Полный путь к ZIP всех артефактов'
+$dest = Join-Path $env:TEMP ('stock-load-' + [guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath $zip -DestinationPath $dest
+$metadata = Get-ChildItem -LiteralPath $dest -Recurse -Filter metadata.json |
+    Where-Object { $_.Directory.Name -eq 'results' } | Select-Object -First 1
+if (-not $metadata) { throw 'Проверьте Console Output и диагностику запуска' }
+$out = $metadata.DirectoryName
+$meta = Get-Content -Raw -Encoding UTF8 $metadata.FullName | ConvertFrom-Json
+$meta | Select-Object sha,profile,demo
+$meta.steps
+Get-Content "$out\db-seed.txt","$out\db-after.txt"
+Import-Csv "$out\summary.csv" | Format-Table users,label,requests,errors,error_percent,rps,p90_ms,p95_ms,p99_ms
+(Get-Content -Raw "$out\summary.json" | ConvertFrom-Json).failures
+Import-Csv "$out\users-25\results.jtl" | Group-Object label,success
+Import-Csv "$out\users-25\results.jtl" | Where-Object success -eq 'false' |
+    Select-Object -First 10 label,responseCode,failureMessage,elapsed
+Start-Process "$out\users-25\report\index.html"
+```
+
+Сопоставьте параметры с JMX и проверьте все четыре метки. При assertion failure возможен HTTP 200 и success=false. Убедитесь, что прогрев не попал в сводку. Проверьте report/index.html также для warmup и остальных ступеней. Gate должен проверять общий процент ошибок и p95 отдельно для All и каждого label. При проблемах смотрите jmeter.log, dashboard.log, файлы console.txt, services.txt и wiremock.log. Пустая выдача не является успешным тестом.
+
+```powershell
+docker ps -a --filter label=com.docker.compose.project=stock-analytics-load
+docker volume ls --filter label=com.docker.compose.project=stock-analytics-load
+docker network inspect $net --format '{{.Internal}} {{range .Containers}}{{println .Name}}{{end}}'
+if ((docker volume inspect $prodVolume --format '{{.CreatedAt}}') -ne $created) { throw 'Сменился том prod' }
+docker ps --filter label=com.docker.compose.project=stock-analytics-prod
+Invoke-RestMethod "$base/health" -TimeoutSec 5
+Show-StockTargets
+```
+
+Контейнеров и томов load после cleanup быть не должно. Сеть и мониторинг остаются, load-target снова DOWN. В Jenkins проверьте повторный GET /health после очистки. Время создания тома подтверждает его идентичность. Для проверки конкретных данных отдельно сравните известный сохранённый диапазон до и после, если он имеется.
+
+### 17–20. Провести Stress и определить предел
+
+После CI, при достаточном запасе памяти, запустите обычный pipeline с LOAD_PROFILE=Stress. Остальные параметры оставьте как при CI. Выполняется полный выпуск с повторной проверкой Trivy. Не запускайте несколько профилей одновременно. Перед каждым запуском сверяйте SHA. Время, счётчики и графики разных сборок разделяйте.
+
+Во время эксперимента повторяйте Show-StockTargets и docker stats --no-stream. Проверяйте общий расход в Docker Desktop и диспетчере задач. При росте памяти к пределу, OOM, зависании генератора или недоступности prod нажмите Stop текущей сборки в Jenkins и дождитесь post. Если Jenkins недоступен, сначала остановите только генератор во втором PowerShell:
+
+```powershell
+$runner = docker ps -q --filter label=com.docker.compose.project=stock-analytics-load --filter label=com.docker.compose.service=jmeter
+if ($runner) { docker stop -t 10 $runner }
+```
+
+При недоступности Jenkins после остановки job сохраните доступные результаты и используйте аварийную очистку только для load. Выполняйте из корня проекта, не параллельно с Jenkins. Служебное значение пароля нужно лишь для разбора Compose при down, запускать с ним контейнеры нельзя.
+
+```powershell
+if ($runner) { docker cp "$($runner):/work/results" (Join-Path $env:TEMP ("stock-partial-" + [guid]::NewGuid())) }
+$env:IMAGE_TAG = git rev-parse HEAD
+$env:LOAD_DB_PASSWORD = 'unused'
+try {
+    docker compose -p stock-analytics-load -f docker-compose.load.yml down --volumes
+} finally {
+    Remove-Item Env:IMAGE_TAG,Env:LOAD_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+Invoke-RestMethod 'http://127.0.0.1:8001/health'
+```
+
+В Grafana Application переключите environment на load. Проверьте HTTP, счётчики MOEX и кэша каталога, sync, обработанные свечи, задержки аналитики. Кэш sync в mock отключён, ретраи при штатном WireMock могут отсутствовать. В Infrastructure сравните load-app, load-db, wiremock и jmeter по CPU, RAM и сети. В Explore используйте:
+
+```logql
+{service="stock-analytics", environment="load"} | json | event="sync_completed"
+```
+
+В Prometheus можно дополнительно проверить:
+
+```promql
+sum by (result) (increase(sync_operations_total{environment="load"}[1m]))
+```
+
+```promql
+sum by (service) (rate(container_cpu_usage_seconds_total{project="stock-analytics-load"}[1m]))
+```
+
+Скачайте архив Stress по шагам 12–16 и установите в Grafana границы каждого окна. Команды для преобразования метаданных в локальное время:
+
+```powershell
+$meta.steps.PSObject.Properties | ForEach-Object {
+    if ($_.Value.complete) {
+        [pscustomobject]@{
+            Step = $_.Name
+            Start = [DateTimeOffset]::FromUnixTimeMilliseconds($_.Value.start_ms).LocalDateTime
+            End = [DateTimeOffset]::FromUnixTimeMilliseconds($_.Value.end_ms).LocalDateTime
+        }
+    }
+}
+Import-Csv "$out\summary.csv" | Where-Object label -eq 'All' |
+    Format-Table users,rps,p90_ms,p95_ms,p99_ms,error_percent
+```
+
+Заполните [таблицу и выводы](docs/LOAD_TESTING.md#как-интерпретировать-stress). Отделите первую ступень с нарушенным SLO от насыщения приложения или генератора. Ориентир дополнительной RAM — JMeter 350, WireMock 250, FastAPI 150 и PostgreSQL 100 МиБ, всего около 850 МиБ. Фактическое потребление Java превышает heap. Эти числа не гарантируют достаточного запаса.
+
+### 21–22. Безопасно показать отказ gate
+
+Запустите отдельный обычный выпуск с CI и DEMO_LOAD_FAILURE=true. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock. Профиль не усиливается, применяется более строгий предел p95 0 мс. Ожидается FAILURE на Load Test. Проверьте фактическое превышение p95 в summary.json, доступность HTML, JTL и summary.csv даже при failure, затем повторите проверку cleanup и prod. Сбой скачивания, запуска или пустая выборка не подтверждают срабатывание порога. Снимите флаг для следующего выпуска. Провал теста после deploy не откатывает prod автоматически.
+
+**Скриншоты для защиты.** Сохраните параметры Jenkins и JMeter, успешный pipeline с Load Test при выполнении SLO, HTML Dashboard, сводку ступеней и методов, Targets во время теста, Application и Infrastructure с интервалами измерения, CPU/RAM WireMock и JMeter, логи load-app, отрицательный gate и список артефактов неуспешной сборки. Не показывайте пароли, токены и полный вывод окружения.
+
 ## Этап 5
+
+Этот раздел описывает базовую приёмку версии eb539b2. На этапе 6 используйте команды выше. В новой установке перед запуском мониторинга создайте сеть по шагу 4 этапа 6. Теперь между экспериментами ожидается дополнительный target load в состоянии DOWN.
 
 ### 1. Проверить изменения локально
 
@@ -107,7 +339,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Проверьте ps и диагностик�
 docker compose @mon ps
 docker compose @mon exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
 docker compose @mon exec -T alloy /bin/alloy validate /etc/alloy/config.alloy
-docker compose @mon exec -T loki /usr/bin/loki -config.file=/etc/loki/loki.yml -verify-config=true
+docker compose @mon exec -T loki /usr/bin/loki '-config.file=/etc/loki/loki.yml' '-verify-config=true'
 if ((Get-StockProductionApp) -ne $appId) { throw 'Контейнер app сменился' }
 ```
 
@@ -124,7 +356,7 @@ $metrics.Content -split "\n" | Select-String '^# TYPE |^database_up '
 
 ### 9. Проверить Prometheus Targets
 
-Подождите минимум два интервала опроса. Откройте http://127.0.0.1:9090/targets. Оба target должны быть UP.
+Подождите минимум два интервала опроса. Откройте http://127.0.0.1:9090/targets. Production и cAdvisor должны быть UP. На этапе 6 load доступен только во время эксперимента.
 
 ```powershell
 $prom = 'http://127.0.0.1:9090'
@@ -377,14 +609,15 @@ ID должны различаться. Jenkins и DinD видны на Deploy E
 |---|---|---|
 | Checkout, Check Engines | Jenkins | Полный SHA main, разные доступные Engine |
 | Prepare Tests, Lint | DinD | Python 3.12 из Dockerfile.test, обе проверки Ruff |
-| Unit Tests, Integration Tests | DinD | На этапе 4 прошли 153 и 7. После этапа 5 ожидаются 162 и 7, проверьте запуск integration |
+| Unit Tests, Integration Tests | DinD | На этапе 4 прошли 153 и 7. Для этапа 6 ожидаются 183 и 7, проверьте запуск integration |
 | Docker Build | DinD | Образ с полным SHA, OCI source и revision |
 | Trivy Security Scan | Jenkins | Сканируется архив из DinD, отчёт trivy.json в Artifacts |
 | Push to GHCR | DinD | Опубликован SHA после успешного сканирования |
 | Deploy or Rollback | Docker Desktop | Pull, up без build, оба сервиса healthy |
 | Smoke Test | Docker Desktop | HTTP 200 и JSON status=ok |
+| Load Test с этапа 6 | Docker Desktop | Проверка SLO, архивы, очистка и контроль prod |
 
-Стадии последовательны. Общий предел 60 минут, тестам отведено 18 минут, сборке 12, сканированию с загрузкой базы 16, push 8, deploy 10 и smoke 1. Первый запуск при холодном кэше может потребовать корректировки. Хранятся последние 10 запусков и артефакты пяти. Ошибка обязательного шага останавливает выпуск. При CRITICAL изучите JSON и исправьте причину отдельным коммитом. При ошибке загрузки базы восстановите доступ к ней. Не отключайте gate.
+Стадии последовательны. Общий предел 95 минут, тестам отведено 18 минут, сборке 12, сканированию с загрузкой базы 16, push 8, deploy 10, smoke 1 и Load Test 30. Первый запуск при холодном кэше может потребовать корректировки. Хранятся последние 10 запусков и артефакты пяти. Ошибка шага до публикации блокирует выпуск. Провал Load Test сохраняет уже развёрнутую версию. При CRITICAL изучите JSON и исправьте причину отдельным коммитом. При ошибке загрузки базы восстановите доступ к ней. Не отключайте gate.
 
 ### 10. Проверить остановку pipeline
 

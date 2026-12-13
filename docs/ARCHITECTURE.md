@@ -67,12 +67,14 @@ pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, 
 2. DinD собирает runtime с полным SHA. Jenkins сканирует временный архив этого образа через Trivy. CRITICAL или ошибка сканера блокирует публикацию. Jenkins хранит JSON-отчёт. Передача на Deploy Engine только через GHCR.
 3. Compose stock-analytics-prod получает готовый образ, поднимает PostgreSQL с отдельным томом и приложение с миграциями. Временный контейнер проверяет HTTP /health по имени app. Откат использует тот же Compose и ранее опубликованный SHA без downgrade БД. Постоянный пароль БД и раздельные токены GHCR находятся в Jenkins Credentials.
 
-## Последующие этапы
+## Нагрузочное окружение
 
-Pipeline: checkout → Ruff → unit → integration → build → Trivy (fail CRITICAL) → push → deploy → smoke → load test → quality gate → archive (always); после load test восстановить обычный режим даже при failure и выполнить smoke. Тестовая БД изолирована; не допускать реальных MOEX-запросов в нагрузочной стадии. CI/CD сценарий и rollback проверяются владельцем.
+После smoke Jenkins запускает Load Test на Deploy Engine. Четыре контейнера проекта stock-analytics-load используют единственную внешнюю для Compose сеть stock-analytics-load-internal. Сеть создаётся командой Docker с --internal, проверяется через inspect и переживает cleanup. В ней нет внешней маршрутизации. Ни один нагрузочный сервис не получает socket, порты хоста или production-сеть. Внешняя для Compose сеть не допускает одновременного объявления internal в YAML.
+
+load-app использует уже загруженный образ того же SHA и ID, что и работающий prod. В load-db отдельный пользователь и случайный временный пароль, каталог данных на собственном Docker volume. Так рабочий набор PostgreSQL не обязан целиком помещаться в tmpfs. Миграции и UPSERT штатные. WireMock и JMeter собираются как вспомогательные образы из контекстов. Jenkins передаёт скрипт проверки через stdin и забирает результаты через docker cp без монтирования workspace. После архивирования удаляются только ресурсы load-проекта, проверяется prod /health. Ошибка нагрузки останавливает pipeline без автоматического rollback. См. [методику](LOAD_TESTING.md).
 
 ## Наблюдаемость
-На Deploy Engine отдельный Compose-проект stock-analytics-monitoring. Только Prometheus подключён к внешней сети stock-analytics-prod-app и читает app:8000/metrics. В собственной сети он опрашивает cadvisor:8080. Grafana читает Prometheus и Loki. Для будущего изолированного окружения достаточно подключить Prometheus к его сети, добавить scrape job с отдельным environment и выбрать этот источник в запросах. Нагрузочный контур пока не создаётся.
+На Deploy Engine один проект stock-analytics-monitoring. Только Prometheus подключён к stock-analytics-prod-app и stock-analytics-load-internal. Он опрашивает app:8000 и load-app:8000 с разными environment, не выполняет функции маршрутизатора. Между экспериментами load-target ожидаемо DOWN. В сети мониторинга опрашивается cadvisor:8080. Grafana читает Prometheus и Loki. Для Application выбирается production или load, в Infrastructure используются project и service.
 
 ### Метрики приложения
 
@@ -92,13 +94,13 @@ Pipeline: checkout → Ruff → unit → integration → build → Trivy (fail C
 | analytics_duration_seconds | operation | Время сервиса с чтением БД, включая ошибки, для indicators, statistics, analysis |
 | database_up | нет | Результат последнего SELECT 1 в /health. До первой проверки NaN, затем 1 или 0. Доступность приложения показывает up от Prometheus |
 
-Исключены /metrics и успешный /health. Ошибка /health попадает в счётчик и гистограмму, но исключена из графиков пользовательского трафика. Gauge не считает служебные запросы. Для route используется шаблон FastAPI. Идентификаторы запросов, тикеры и query не образуют временных рядов. Prometheus собирает данные раз в 15 с и хранит их 3 дня. От cAdvisor остаются CPU, working set и сетевые байты Compose-проектов prod, ci и monitoring. CPU в ядрах, память в байтах. Сетевой трафик суммируется без lo.
+Исключены /metrics и успешный /health. Ошибка /health попадает в счётчик и гистограмму, но исключена из графиков пользовательского трафика. Gauge не считает служебные запросы. Для route используется шаблон FastAPI. Идентификаторы запросов, тикеры и query не образуют временных рядов. Prometheus собирает данные раз в 15 с и хранит их 3 дня. От cAdvisor остаются CPU, working set и сетевые байты Compose-проектов prod, ci, monitoring и load. CPU в ядрах, память в байтах. Сетевой трафик суммируется без lo.
 
 ### Журнал
 
 Приложение пишет JSON в stdout через logging, уровень задаёт LOG_LEVEL. ContextVar передаёт серверный request_id в синхронные потоки и сбрасывается после запроса. Для запроса сохраняются UTC, уровень, событие, метод, шаблон маршрута, статус, миллисекунды и допустимый тикер. Системные успешные опросы и дублирующий access log исключены. Диагностика ошибок ограничена типами и фиксированными полями. Docker json-file хранит до трёх файлов по 10 МиБ для prod app.
 
-Alloy обнаруживает контейнеры через API Docker, повторно фильтрует проект stock-analytics-prod и сервис app, читает JSON, сохраняет позиции в томе. Метки потока — service, environment, level. Остальные поля разбираются при запросе через LogQL. Loki работает в одном процессе с TSDB v13, локальным томом и индексом за 24 часа. Compactor применяет retention 72 часа каждые 10 минут, удаление файлов откладывается на 2 часа. Проверить фактическое удаление можно только при длительном наблюдении.
+Alloy обнаруживает контейнеры через API Docker, повторно фильтрует пары stock-analytics-prod/app и stock-analytics-load/load-app с environment production и load соответственно, читает JSON, сохраняет позиции в томе. Метки потока — service, environment, level. Остальные поля разбираются при запросе через LogQL. Loki работает в одном процессе с TSDB v13, локальным томом и индексом за 24 часа. Compactor применяет retention 72 часа каждые 10 минут, удаление файлов откладывается на 2 часа. Проверить фактическое удаление можно только при длительном наблюдении.
 
 ### Права и ресурсы
 

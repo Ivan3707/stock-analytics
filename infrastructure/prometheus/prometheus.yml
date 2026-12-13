@@ -8,6 +8,9 @@ scrape_configs:
       - targets: ["app:8000"]
         labels:
           environment: production
+      - targets: ["load-app:8000"]
+        labels:
+          environment: load
     metric_relabel_configs:
       - source_labels: [__name__]
         regex: ".*_created"
@@ -21,7 +24,7 @@ scrape_configs:
         regex: "container_(cpu_usage_seconds_total|memory_working_set_bytes|network_(receive|transmit)_bytes_total)"
         action: keep
       - source_labels: [container_label_com_docker_compose_project]
-        regex: "stock-analytics-(prod|ci|monitoring)"
+        regex: "stock-analytics-(prod|ci|monitoring|load)"
         action: keep
       - source_labels: [container_label_com_docker_compose_project]
         target_label: project

@@ -11,6 +11,7 @@
 **/.env
 **/.env.*
 **/certs/
+load-testing/results/
 **/*.pem
 **/*.key
 **/__pycache__/

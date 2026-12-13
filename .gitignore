@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /certs/
+/load-testing/results/
 .venv/
 .tool-cache/
 __pycache__/

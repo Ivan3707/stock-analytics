@@ -31,7 +31,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "up{job=\"stock-analytics\"}",
+          "expr": "up{job=\"stock-analytics\",environment=\"$environment\"}",
           "legendFormat": "FastAPI",
           "instant": true,
           "range": false
@@ -101,7 +101,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "database_up{job=\"stock-analytics\"} and on(job,instance) (up{job=\"stock-analytics\"} == 1)",
+          "expr": "database_up{job=\"stock-analytics\",environment=\"$environment\"} and on(job,instance,environment) (up{job=\"stock-analytics\",environment=\"$environment\"} == 1)",
           "legendFormat": "PostgreSQL",
           "instant": true,
           "range": false
@@ -171,7 +171,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sum(increase(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__range]))",
+          "expr": "sum(increase(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__range]))",
           "legendFormat": "Запросы",
           "instant": true,
           "range": false
@@ -217,7 +217,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "http_requests_in_progress{job=\"stock-analytics\"}",
+          "expr": "http_requests_in_progress{job=\"stock-analytics\",environment=\"$environment\"}",
           "legendFormat": "В работе",
           "instant": true,
           "range": false
@@ -263,7 +263,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval]))",
+          "expr": "sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval]))",
           "legendFormat": "Все маршруты"
         }
       ],
@@ -296,7 +296,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\",status=~\"4..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval]))))",
+          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\",status=~\"4..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval]))))",
           "legendFormat": "4xx"
         },
         {
@@ -305,7 +305,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\",status=~\"5..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval]))))",
+          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\",status=~\"5..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval]))))",
           "legendFormat": "5xx"
         }
       ],
@@ -338,7 +338,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\",status=~\"5..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])))) / (sum(rate(http_requests_total{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])) > 0)",
+          "expr": "(sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\",status=~\"5..\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])))) / (sum(rate(http_requests_total{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])) > 0)",
           "legendFormat": "5xx"
         }
       ],
@@ -371,7 +371,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])))",
           "legendFormat": "p50"
         },
         {
@@ -380,7 +380,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.9, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.9, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])))",
           "legendFormat": "p90"
         },
         {
@@ -389,7 +389,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])))",
           "legendFormat": "p95"
         },
         {
@@ -398,7 +398,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",route!=\"/health\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le)(rate(http_request_duration_seconds_bucket{job=\"stock-analytics\",environment=\"$environment\",route!=\"/health\"}[$__rate_interval])))",
           "legendFormat": "p99"
         }
       ],
@@ -431,7 +431,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sum by (operation)(rate(moex_requests_total[$__rate_interval]))",
+          "expr": "sum by (operation)(rate(moex_requests_total{environment=\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{operation}}"
         }
       ],
@@ -464,7 +464,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, operation)(rate(moex_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, operation)(rate(moex_request_duration_seconds_bucket{environment=\"$environment\"}[$__rate_interval])))",
           "legendFormat": "{{operation}}"
         }
       ],
@@ -497,7 +497,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sum(rate(moex_requests_total{result=\"error\"}[$__rate_interval]))",
+          "expr": "sum(rate(moex_requests_total{environment=\"$environment\",result=\"error\"}[$__rate_interval]))",
           "legendFormat": "Ошибки"
         },
         {
@@ -506,7 +506,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sum(rate(moex_retries_total[$__rate_interval]))",
+          "expr": "sum(rate(moex_retries_total{environment=\"$environment\"}[$__rate_interval]))",
           "legendFormat": "Повторы"
         }
       ],
@@ -539,7 +539,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "(sum by (cache)(rate(moex_cache_hits_total[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_misses_total[$__rate_interval])))) / (((sum by (cache)(rate(moex_cache_hits_total[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_misses_total[$__rate_interval])))) + (sum by (cache)(rate(moex_cache_misses_total[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_hits_total[$__rate_interval]))))) > 0)",
+          "expr": "(sum by (cache)(rate(moex_cache_hits_total{environment=\"$environment\"}[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_misses_total{environment=\"$environment\"}[$__rate_interval])))) / (((sum by (cache)(rate(moex_cache_hits_total{environment=\"$environment\"}[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_misses_total{environment=\"$environment\"}[$__rate_interval])))) + (sum by (cache)(rate(moex_cache_misses_total{environment=\"$environment\"}[$__rate_interval])) or (0 * sum by (cache)(rate(moex_cache_hits_total{environment=\"$environment\"}[$__rate_interval]))))) > 0)",
           "legendFormat": "{{cache}}"
         }
       ],
@@ -572,7 +572,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "sync_operations_total",
+          "expr": "sync_operations_total{environment=\"$environment\"}",
           "legendFormat": "{{result}}"
         }
       ],
@@ -605,7 +605,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "candles_upserted_total",
+          "expr": "candles_upserted_total{environment=\"$environment\"}",
           "legendFormat": "UPSERT"
         }
       ],
@@ -638,7 +638,7 @@
             "type": "prometheus",
             "uid": "stock-prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, operation)(rate(analytics_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, operation)(rate(analytics_duration_seconds_bucket{environment=\"$environment\"}[$__rate_interval])))",
           "legendFormat": "{{operation}}"
         }
       ],
@@ -671,10 +671,38 @@
             "type": "loki",
             "uid": "stock-loki"
           },
-          "expr": "{service=\"stock-analytics\", environment=\"production\"}",
+          "expr": "{service=\"stock-analytics\", environment=\"$environment\"}",
           "legendFormat": ""
         }
       ]
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "label": "Окружение",
+        "type": "custom",
+        "query": "production,load",
+        "current": {
+          "text": "production",
+          "value": "production"
+        },
+        "options": [
+          {
+            "text": "production",
+            "value": "production",
+            "selected": true
+          },
+          {
+            "text": "load",
+            "value": "load",
+            "selected": false
+          }
+        ],
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  }
 }

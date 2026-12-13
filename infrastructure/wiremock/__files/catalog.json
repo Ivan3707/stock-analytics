@@ -1,0 +1,41 @@
+{
+  "securities": {
+    "columns": [
+      "SECID",
+      "SHORTNAME",
+      "BOARDID",
+      "CURRENCYID",
+      "SECTYPE"
+    ],
+    "data": [
+      [
+        "TESTA",
+        "Synthetic TESTA",
+        "TQBR",
+        "SUR",
+        1
+      ],
+      [
+        "TESTB",
+        "Synthetic TESTB",
+        "TQBR",
+        "SUR",
+        2
+      ],
+      [
+        "TESTC",
+        "Synthetic TESTC",
+        "TQBR",
+        "SUR",
+        1
+      ],
+      [
+        "TESTD",
+        "Synthetic TESTD",
+        "TQBR",
+        "SUR",
+        2
+      ]
+    ]
+  }
+}

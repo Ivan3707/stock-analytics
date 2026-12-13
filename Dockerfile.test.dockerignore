@@ -9,6 +9,12 @@
 !migrations/**
 !tests/
 !tests/**
+!load-testing/
+!load-testing/*.py
+!load-testing/stock-analytics.jmx
+!infrastructure/
+!infrastructure/wiremock/
+!infrastructure/wiremock/**
 **/.env*
 **/certs/
 **/*.pem

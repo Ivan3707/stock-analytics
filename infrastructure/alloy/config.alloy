@@ -8,13 +8,23 @@ discovery.docker "production" {
   }
 }
 
+discovery.docker "load" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=stock-analytics-load", "com.docker.compose.service=load-app"]
+  }
+}
+
 discovery.relabel "application" {
-  targets = discovery.docker.production.targets
+  targets = array.concat(discovery.docker.production.targets, discovery.docker.load.targets)
 
   rule {
     source_labels = ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_com_docker_compose_service"]
     separator     = ";"
-    regex         = "stock-analytics-prod;app"
+    regex         = "stock-analytics-prod;app|stock-analytics-load;load-app"
     action        = "keep"
   }
   rule {
@@ -24,6 +34,12 @@ discovery.relabel "application" {
   rule {
     target_label = "environment"
     replacement  = "production"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "stock-analytics-load"
+    target_label  = "environment"
+    replacement   = "load"
   }
 }
 

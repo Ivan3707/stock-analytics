@@ -405,6 +405,138 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 13,
+      "title": "Load · CPU в ядрах",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stock-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "stock-prometheus"
+          },
+          "expr": "sum by (project, service)(rate(container_cpu_usage_seconds_total{job=\"cadvisor\",project=\"stock-analytics-load\",service!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "Load · рабочая память",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stock-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "stock-prometheus"
+          },
+          "expr": "sum by (project, service)(container_memory_working_set_bytes{job=\"cadvisor\",project=\"stock-analytics-load\",service!=\"\"})",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "title": "Load · Входящий трафик",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stock-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "stock-prometheus"
+          },
+          "expr": "sum by (project, service)(rate(container_network_receive_bytes_total{job=\"cadvisor\",project=\"stock-analytics-load\",service!=\"\",interface!=\"lo\"}[$__rate_interval]))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Load · Исходящий трафик",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "stock-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "stock-prometheus"
+          },
+          "expr": "sum by (project, service)(rate(container_network_transmit_bytes_total{job=\"cadvisor\",project=\"stock-analytics-load\",service!=\"\",interface!=\"lo\"}[$__rate_interval]))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      }
     }
   ]
 }

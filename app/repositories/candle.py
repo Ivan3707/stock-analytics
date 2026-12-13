@@ -63,5 +63,5 @@ def upsert(session: Session, instrument_id: int, candles: list[DailyCandle]) -> 
         set_={
             field: statement.excluded[field] for field in ("open", "high", "low", "close", "volume")
         },
-    )
-    return session.execute(statement).rowcount
+    ).returning(Candle.id)
+    return len(session.execute(statement).scalars().all())

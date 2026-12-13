@@ -1,9 +1,12 @@
 import json
+import logging
+import ssl
 from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from email.utils import parsedate_to_datetime
 from math import ceil
+from pathlib import Path
 from random import uniform
 from threading import Lock
 from time import monotonic, sleep
@@ -29,6 +32,7 @@ from app.schemas.instrument import InstrumentItem
 MARKET_PATH = "engines/stock/markets/shares"
 BOARD_PATH = f"{MARKET_PATH}/boards/TQBR"
 TRANSIENT_STATUSES = {500, 502, 503, 504}
+logger = logging.getLogger(__name__)
 
 
 class MoexClient:
@@ -38,6 +42,7 @@ class MoexClient:
             base_url=settings.moex_base_url,
             follow_redirects=False,
             trust_env=False,
+            verify=_tls_verification(settings.moex_ca_file),
             transport=transport,
         )
         self.limiter = (
@@ -150,6 +155,8 @@ class MoexClient:
             with self.http.stream("GET", path, params=params, timeout=timeout) as response:
                 remaining(deadline)
                 status = response.status_code
+                if status != 200:
+                    logger.warning("MOEX HTTP response status=%d", status)
                 if status in {401, 403}:
                     return None, ApiError(503), False, 900
                 if status == 429:
@@ -165,14 +172,44 @@ class MoexClient:
                 result = json.loads(body, parse_float=Decimal, parse_constant=_reject_constant)
                 remaining(deadline)
                 return result, None, False, None
-        except httpx.TimeoutException:
-            return None, ApiError(504), True, None
-        except (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ProxyError):
-            return None, ApiError(503), True, None
-        except (httpx.RequestError, ValueError, RecursionError):
+        except httpx.RequestError as exc:
+            _log_request_error(exc)
+            if isinstance(exc, httpx.TimeoutException):
+                return None, ApiError(504), True, None
+            if isinstance(exc, httpx.NetworkError | httpx.RemoteProtocolError | httpx.ProxyError):
+                return None, ApiError(503), True, None
+            return None, ApiError(502), False, None
+        except (ValueError, RecursionError):
             return None, ApiError(502), False, None
         except ApiError as exc:
             return None, exc, True, None
+
+
+def _tls_verification(ca_file: Path | None) -> ssl.SSLContext | bool:
+    if ca_file is None:
+        return True
+
+    context = httpx.create_ssl_context(trust_env=False)
+    try:
+        context.load_verify_locations(cafile=ca_file)
+    except FileNotFoundError:
+        raise ValueError("MOEX_CA_FILE: CA-файл не найден") from None
+    except (ssl.SSLError, ValueError):
+        raise ValueError("MOEX_CA_FILE: ожидается PEM-файл с CA-сертификатами") from None
+    except OSError:
+        raise ValueError("MOEX_CA_FILE: не удалось прочитать CA-файл") from None
+    return context
+
+
+def _log_request_error(exc: httpx.RequestError) -> None:
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, ssl.SSLError):
+            reason = getattr(cause, "verify_message", None) or cause.reason or type(cause).__name__
+            logger.warning("MOEX request failed type=%s tls_reason=%s", type(exc).__name__, reason)
+            return
+        cause = cause.__cause__
+    logger.warning("MOEX request failed type=%s", type(exc).__name__)
 
 
 def _reject_constant(value: str):

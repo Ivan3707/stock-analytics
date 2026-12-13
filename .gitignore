@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+/certs/
 .venv/
 .tool-cache/
 __pycache__/

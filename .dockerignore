@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!pyproject.toml
+!requirements.lock
+!alembic.ini
+!app/
+!app/**
+!migrations/
+!migrations/**
+
+**/.env
+**/.env.*
+**/certs/
+**/__pycache__/
+**/*.py[cod]

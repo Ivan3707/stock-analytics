@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm AS python-base
+FROM python:3.12-slim-trixie AS python-base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

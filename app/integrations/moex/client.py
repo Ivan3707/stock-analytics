@@ -153,14 +153,15 @@ class MoexClient:
         )
         try:
             with self.http.stream("GET", path, params=params, timeout=timeout) as response:
-                remaining(deadline)
                 status = response.status_code
                 if status != 200:
                     logger.warning("MOEX HTTP response status=%d", status)
-                if status in {401, 403}:
-                    return None, ApiError(503), False, 900
-                if status == 429:
-                    return None, ApiError(503), False, _retry_after(response.headers)
+                if status in {401, 403, 429}:
+                    # Preserve the shared cooldown even if headers arrived after the deadline.
+                    cooldown = _retry_after(response.headers) if status == 429 else 900
+                    error = ApiError(504 if monotonic() >= deadline else 503)
+                    return None, error, False, cooldown
+                remaining(deadline)
                 if status in TRANSIENT_STATUSES:
                     return None, ApiError(503), True, None
                 if status != 200:
@@ -179,7 +180,7 @@ class MoexClient:
             if isinstance(exc, httpx.NetworkError | httpx.RemoteProtocolError | httpx.ProxyError):
                 return None, ApiError(503), True, None
             return None, ApiError(502), False, None
-        except (ValueError, RecursionError):
+        except (ValueError, DecimalException, RecursionError):
             return None, ApiError(502), False, None
         except ApiError as exc:
             return None, exc, True, None

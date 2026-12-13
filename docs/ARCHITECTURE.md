@@ -6,7 +6,9 @@
 ## Целевая структура (создавать по этапам)
 ```
 app/
-  main.py
+  main.py          # ASGI app.main:app
+  __main__.py      # python -m app
+  factory.py       # create_app, lifespan и обработчики ошибок
   api/{router,dependencies,instruments,candles,analytics,health}.py
   core/{config,exceptions,logging,metrics}.py
   db/{base,session}.py

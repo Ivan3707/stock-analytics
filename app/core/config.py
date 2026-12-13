@@ -9,7 +9,9 @@ from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     app_name: str = "Stock Analytics"
     app_env: str = "local"
@@ -63,7 +65,7 @@ class Settings(BaseSettings):
                 local = ip_address(host).is_loopback
             except ValueError:
                 local = host in {"localhost", "wiremock"}
-            if not local or url.port is None:
+            if not local or not url.port:
                 raise ValueError("Mock MOEX requires a local mock host with an explicit port")
         return self
 

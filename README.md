@@ -170,7 +170,7 @@ Remove-Item Env:MOEX_MODE, Env:MOEX_BASE_URL, Env:MOEX_CA_FILE, Env:APP_PORT -Er
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Заполните `POSTGRES_*` в `.env`, затем выполните миграцию и запустите приложение.
@@ -186,7 +186,7 @@ Copy-Item .env.example .env
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
-cp .env.example .env
+if [ ! -e .env ]; then cp .env.example .env; fi
 ```
 
 Заполните `POSTGRES_*` в `.env`, затем выполните команды.
@@ -250,7 +250,7 @@ Get-Content -LiteralPath $rootPem, $subPem |
   Set-Content -LiteralPath (Join-Path $certDir 'moex-ca.pem') -Encoding ascii
 ```
 
-Добавьте в `.env` строку `MOEX_CA_FILE=/app/certs/moex-ca.pem`. Compose монтирует `.\certs` в `/app/certs` в режиме read-only. При запуске без Docker задайте относительный путь `certs/moex-ca.pem` или абсолютный путь на хосте. Пустое значение сохраняет обычное TLS-поведение HTTPX и подходит для mock. Bundle дополняет стандартные доверенные CA только для MOEX-клиента. Системное хранилище Windows остаётся вне этой настройки.
+Задайте в `.env` значение `MOEX_CA_FILE=/app/certs/moex-ca.pem`, заменив пустое значение из шаблона. Compose монтирует `.\certs` в `/app/certs` в режиме read-only. При запуске без Docker задайте относительный путь `certs/moex-ca.pem` или абсолютный путь на хосте. Пустое значение сохраняет обычное TLS-поведение HTTPX и подходит для mock. Bundle дополняет стандартные доверенные CA только для MOEX-клиента. Системное хранилище Windows остаётся вне этой настройки.
 
 При работающей основной PostgreSQL пересоберите приложение, проверьте доступность файла в контейнере и повторите поиск SBER. Если порт приложения изменён, подставьте его в `$baseUrl`. Успешный поиск после пересоздания контейнера проверяет TLS и имя сервера через тот же клиент, которым приложение обращается к ISS.
 
@@ -292,6 +292,8 @@ $found.items | Where-Object ticker -eq 'SBER'
 ```
 
 ### Интеграционные тесты с существующей PostgreSQL
+
+Укажите имя тестовой базы в пути `TEST_DATABASE_URL`. Параметры запроса `dbname` и `database` запрещены. Перед созданием схемы тесты сверяют имя подключённой базы с путём URL.
 
 В примерах предполагается, что роль `stock_analytics` уже существует. Тесты создают и удаляют собственную временную схему в БД с суффиксом `_test`. Они проверяют миграцию, синхронизацию, историю и аналитические методы. Укажите пароль через `PGPASSFILE` или подставьте пароль в URL с URL-кодированием специальных символов.
 

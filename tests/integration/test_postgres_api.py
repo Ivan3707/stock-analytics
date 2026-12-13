@@ -10,14 +10,14 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, inspect, select
-from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from app import main
+from app import factory
 from app.core.config import Settings
 from app.models import Candle, Instrument
 from app.repositories import candle
+from tests.database_url import checked_database_url
 
 pytestmark = pytest.mark.integration
 BASE = "/api/v1/instruments"
@@ -29,9 +29,10 @@ def database():
     value = os.getenv("TEST_DATABASE_URL")
     if not value:
         pytest.fail("Set TEST_DATABASE_URL to a dedicated PostgreSQL database ending in _test")
-    url = make_url(value)
-    if url.drivername != "postgresql+psycopg" or not (url.database or "").endswith("_test"):
-        pytest.fail("TEST_DATABASE_URL must use postgresql+psycopg and an *_test database")
+    try:
+        url = checked_database_url(value)
+    except ValueError as exc:
+        pytest.fail(str(exc))
 
     schema = f"stage1_{uuid4().hex}"
     admin = create_engine(url, hide_parameters=True, connect_args={"connect_timeout": 3})
@@ -42,6 +43,8 @@ def database():
     )
     try:
         with admin.begin() as connection:
+            if connection.scalar(select(func.current_database())) != url.database:
+                pytest.fail("Connected database does not match TEST_DATABASE_URL")
             connection.execute(CreateSchema(schema))
         try:
             config = Config("alembic.ini")
@@ -90,8 +93,8 @@ def api(database, monkeypatch, iss):
         return httpx.Response(200, json={"candles": {"columns": iss.candles, "data": rows}})
 
     sessions = sessionmaker(database, expire_on_commit=False)
-    monkeypatch.setattr(main, "create_database", lambda _: (database, sessions))
-    app = main.create_app(
+    monkeypatch.setattr(factory, "create_database", lambda _: (database, sessions))
+    app = factory.create_app(
         Settings(_env_file=None, moex_mode="mock", moex_base_url="http://127.0.0.1:8080/iss"),
         moex_transport=httpx.MockTransport(mock),
     )

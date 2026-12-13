@@ -1,6 +1,16 @@
+import os
 from types import SimpleNamespace
 
 import pytest
+
+from app.core.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def clear_app_settings(monkeypatch):
+    for name in list(os.environ):
+        if name.lower() in Settings.model_fields:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture

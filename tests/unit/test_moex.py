@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
@@ -159,6 +160,8 @@ def test_page_cap_returns_error(moex_factory, iss):
         (3, 10.1),
         (4, "0.000000001"),
         (4, "NaN"),
+        (4, "1_1"),
+        (5, "4_2"),
         (5, -1),
         (5, 2**63),
         (5, 0.5),
@@ -166,7 +169,12 @@ def test_page_cap_returns_error(moex_factory, iss):
 )
 def test_invalid_candle(moex_factory, iss, index, value):
     iss.candle[index] = value
-    moex = moex_factory(lambda _: table("candles", iss.candles, [iss.candle]))
+
+    def handler(request):
+        rows = [iss.candle] if request.url.params["start"] == "0" else []
+        return table("candles", iss.candles, rows)
+
+    moex = moex_factory(handler)
     with pytest.raises(ApiError) as exc:
         moex.candles("SBER", DAY, DAY, moex.deadline())
     assert exc.value.status == 502
@@ -221,6 +229,42 @@ def test_invalid_json_and_table_are_not_cached(moex_factory, iss):
             moex.catalog(moex.deadline())
         assert exc.value.status == 502
     assert moex.catalog(moex.deadline())
+
+
+@pytest.mark.parametrize("name", ["Сбер\x00банк", "\ud800"])
+def test_catalog_rejects_names_unusable_in_postgres_or_json(moex_factory, iss, name):
+    iss.catalog[0][1] = name
+    body = json.dumps({"securities": {"columns": iss.securities, "data": iss.catalog}})
+    moex = moex_factory(lambda _: httpx.Response(200, text=body))
+    with pytest.raises(ApiError) as error:
+        moex.catalog(moex.deadline())
+    assert error.value.status == 502
+
+
+def test_unrepresentable_json_decimal_is_an_upstream_error(moex_factory):
+    moex = moex_factory(lambda _: httpx.Response(200, text='{"n":1e9999999999999999999}'))
+    with pytest.raises(ApiError) as error:
+        moex.catalog(moex.deadline())
+    assert error.value.status == 502
+
+
+def test_late_rate_limit_response_still_blocks_next_request(moex_factory, clock):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        clock[0] += 2
+        return httpx.Response(429, headers={"Retry-After": "30"})
+
+    moex = moex_factory(handler, live=True, moex_operation_timeout=1)
+    with pytest.raises(ApiError) as first:
+        moex.catalog(moex.deadline())
+    assert first.value.status == 504
+    with pytest.raises(ApiError) as second:
+        moex.catalog(moex.deadline())
+    assert second.value.status == 503
+    assert second.value.headers == {"Retry-After": "30"}
+    assert len(calls) == 1
 
 
 def test_retry_schedule_and_shared_start_interval(moex_factory, iss, clock):

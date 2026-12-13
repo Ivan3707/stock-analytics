@@ -102,12 +102,16 @@ def catalog_items(rows: list[dict], fallback: list[dict] | None = None) -> list[
             or extra.get("shortname")
             or extra.get("secname")
         )
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
+        if not isinstance(name, str) or "\x00" in name:
             raise ValueError("Invalid instrument name")
+        name = name.strip()
+        if not 1 <= len(name) <= 255:
+            raise ValueError("Invalid instrument name")
+        name.encode("utf-8")  # Reject unpaired surrogates before caching.
         items.append(
             InstrumentItem(
                 ticker=ticker,
-                name=name.strip(),
+                name=name,
                 board=board,
                 currency="RUB" if currency == "SUR" else currency,
             )
@@ -133,14 +137,22 @@ def daily_candle(row: dict, first: date, last: date) -> DailyCandle:
     opening, high, low, close = (_price(row[field]) for field in ("open", "high", "low", "close"))
     if not (low <= opening <= high and low <= close <= high):
         raise ValueError("Inconsistent OHLC")
-    volume = Decimal(str(row["volume"]))
+    volume = _number(row["volume"])
     if not volume.is_finite() or not 0 <= volume <= 2**63 - 1 or volume % 1:
         raise ValueError("Invalid volume")
     return DailyCandle(day, opening, high, low, close, int(volume))
 
 
+def _number(value: object) -> Decimal:
+    if isinstance(value, str) and not re.fullmatch(
+        r"[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value
+    ):
+        raise ValueError("Invalid numeric string")
+    return Decimal(str(value))
+
+
 def _price(value: object) -> Decimal:
-    price = Decimal(str(value))
+    price = _number(value)
     if (
         not price.is_finite()
         or not Decimal("0.00000001") <= price < 10**12

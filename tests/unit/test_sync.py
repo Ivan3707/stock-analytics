@@ -6,6 +6,7 @@ import pytest
 
 from app.core.config import Settings
 from app.core.exceptions import ApiError
+from app.integrations.moex.parser import MOSCOW
 from app.repositories import candle, instrument
 from app.schemas.candle import DateRange
 from app.schemas.instrument import InstrumentItem
@@ -78,6 +79,23 @@ def test_store_once_and_cache_after_commit(sync_setup):
     assert second.candles_upserted == 0
     assert second.synced_at == first.synced_at == NOW
     assert calls == ["catalog", "candles", "begin", "instrument", "write_candles", "commit"]
+
+
+def test_sync_cutoff_is_moscow_midnight(sync_setup, monkeypatch):
+    class Midnight(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz == MOSCOW
+            return datetime(2025, 1, 3, 21, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr("app.services.candle.datetime", Midnight)
+    sync, session, calls = sync_setup(live=True)
+    today = date(2025, 1, 4)
+    with pytest.raises(ApiError) as error:
+        sync.run(session, "SBER", DateRange(date_from=DAY, date_to=today))
+    assert error.value.status == 422
+    assert calls == []
+    assert sync.run(session, "SBER", PERIOD).candles_upserted == 1
 
 
 def test_mock_repeats_upsert_even_with_sync_lock_held(sync_setup):

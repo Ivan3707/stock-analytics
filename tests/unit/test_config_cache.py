@@ -13,6 +13,7 @@ from app.integrations.moex import cache
         "http://wiremock:8080/iss?redirect=1",
         "http://user:pass@localhost:8080/iss",
         "http://localhost/iss",
+        "http://localhost:0/iss",
     ],
 )
 def test_mock_rejects_non_local_or_ambiguous_urls(url):
@@ -34,6 +35,13 @@ def test_url_uses_raw_password_field():
     settings = Settings(_env_file=None, postgres_password="p%#@:?")
     assert settings.database_url.password == "p%#@:?"
     assert "p%#@:?" not in str(settings.database_url)
+
+
+def test_settings_error_does_not_expose_input():
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None, postgres_password="XYZ", moex_mode="live")
+    assert "XYZ" not in str(error.value)
+    assert "input_value" not in str(error.value)
 
 
 def test_ttl_and_eviction(monkeypatch):

@@ -72,4 +72,36 @@ pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, 
 Pipeline: checkout → Ruff → unit → integration → build → Trivy (fail CRITICAL) → push → deploy → smoke → load test → quality gate → archive (always); после load test восстановить обычный режим даже при failure и выполнить smoke. Тестовая БД изолирована; не допускать реальных MOEX-запросов в нагрузочной стадии. CI/CD сценарий и rollback проверяются владельцем.
 
 ## Наблюдаемость
-Prometheus: HTTP requests counter и latency histogram по шаблону route, status, method; MOEX calls/latency/retries/cache hit/miss; sync results, candles upserted, analytics latency, database_up; не использовать ticker, request_id как labels. /health проверяет SELECT 1, но не MOEX. Grafana: RPS, ошибки, p50/p95/p99, MOEX и кэш, sync, БД, CPU/RAM через cAdvisor. Логи JSON stdout/stderr (timestamp, level, event, request_id, duration, ticker где уместно); без секретов; Alloy → Loki → Grafana. Provisioning datasource/dashboard автоматически. Уточнить необходимые метрики при реализации без избыточных зависимостей.
+На Deploy Engine отдельный Compose-проект stock-analytics-monitoring. Только Prometheus подключён к внешней сети stock-analytics-prod-app и читает app:8000/metrics. В собственной сети он опрашивает cadvisor:8080. Grafana читает Prometheus и Loki. Для будущего изолированного окружения достаточно подключить Prometheus к его сети, добавить scrape job с отдельным environment и выбрать этот источник в запросах. Нагрузочный контур пока не создаётся.
+
+### Метрики приложения
+
+Один процесс Uvicorn и один CollectorRegistry на экземпляр приложения. Счётчики обнуляются при перезапуске. HTTP и MOEX используют монотонное время, гистограммы имеют одинаковые границы от 5 мс до 60 с и +Inf. Для гистограмм Prometheus добавляет le к сериям bucket.
+
+| Метрика | Метки | Смысл |
+|---|---|---|
+| http_requests_total | method, route, status | Один завершённый запрос, включая ошибки. Незнакомый метод OTHER, неизвестный путь unknown |
+| http_request_duration_seconds | method, route | До получения заголовков ответа внутри приложения. Время внешнего клиента измеряется отдельно |
+| http_requests_in_progress | нет | Запросы в обработке на момент опроса |
+| moex_requests_total | operation, result | Фактические HTTP-попытки, включая страницы и повторы. catalog или candles, success или error. Успех означает HTTP 200 и разобранный JSON, последующая проверка схемы выполняется отдельно |
+| moex_request_duration_seconds | operation | Одна HTTP-попытка с чтением и декодированием, без ожидания лимитера и пауз |
+| moex_retries_total | operation | Только начатые дополнительные попытки |
+| moex_cache_hits_total, moex_cache_misses_total | cache | catalog или sync. Один итог поиска после повторной проверки под блокировкой. Отказ в блокировке не считается. В mock кэш sync отключён |
+| sync_operations_total | result | success, cached или error после входа в сервис |
+| candles_upserted_total | нет | Вставленные и обновлённые строки после успешной операции и commit. При откате и cache hit прироста нет |
+| analytics_duration_seconds | operation | Время сервиса с чтением БД, включая ошибки, для indicators, statistics, analysis |
+| database_up | нет | Результат последнего SELECT 1 в /health. До первой проверки NaN, затем 1 или 0. Доступность приложения показывает up от Prometheus |
+
+Исключены /metrics и успешный /health. Ошибка /health попадает в счётчик и гистограмму, но исключена из графиков пользовательского трафика. Gauge не считает служебные запросы. Для route используется шаблон FastAPI. Идентификаторы запросов, тикеры и query не образуют временных рядов. Prometheus собирает данные раз в 15 с и хранит их 3 дня. От cAdvisor остаются CPU, working set и сетевые байты Compose-проектов prod, ci и monitoring. CPU в ядрах, память в байтах. Сетевой трафик суммируется без lo.
+
+### Журнал
+
+Приложение пишет JSON в stdout через logging, уровень задаёт LOG_LEVEL. ContextVar передаёт серверный request_id в синхронные потоки и сбрасывается после запроса. Для запроса сохраняются UTC, уровень, событие, метод, шаблон маршрута, статус, миллисекунды и допустимый тикер. Системные успешные опросы и дублирующий access log исключены. Диагностика ошибок ограничена типами и фиксированными полями. Docker json-file хранит до трёх файлов по 10 МиБ для prod app.
+
+Alloy обнаруживает контейнеры через API Docker, повторно фильтрует проект stock-analytics-prod и сервис app, читает JSON, сохраняет позиции в томе. Метки потока — service, environment, level. Остальные поля разбираются при запросе через LogQL. Loki работает в одном процессе с TSDB v13, локальным томом и индексом за 24 часа. Compactor применяет retention 72 часа каждые 10 минут, удаление файлов откладывается на 2 часа. Проверить фактическое удаление можно только при длительном наблюдении.
+
+### Права и ресурсы
+
+У cAdvisor общий с хостом cgroup namespace и read-only доступ к корню Linux VM, /sys и Docker Socket для чтения cgroups, proc, метаданных Docker и сокета containerd. Хранилище слоёв и /dev/kmsg отдельно не подключаются. У Alloy только Docker Socket из системных ресурсов. Даже read-only bind сокета позволяет изменять состояние через API. Доступ к rootfs также чувствителен. Только доверенная локальная среда. Привилегированный режим для мониторинга не задан. Фактические пути и доступность статистики зависят от Docker Desktop.
+
+Loki 3.6.3 и Alloy v1.12.2 получают статический BusyBox из Alpine 3.23.3 в двух целях одного Dockerfile для HTTP readiness. Приложение при этом не собирается. Prometheus 3.5.1 использует promtool, Grafana 12.3.1 — curl, cAdvisor 0.55.1 — wget. Порты 9090 и 3000 привязаны к localhost, остальные сервисы доступны внутри сети. Ориентир дополнительного потребления — 800 МиБ, без жёстких лимитов и гарантий.

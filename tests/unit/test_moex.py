@@ -284,6 +284,16 @@ def test_retry_schedule_and_shared_start_interval(moex_factory, iss, clock):
     moex.catalog(moex.deadline())
     assert moex.candles("SBER", DAY, DAY, moex.deadline()) == []
     assert starts == [0, 2.125, 6.25, 7.25]
+    sample = moex.metrics.registry.get_sample_value
+    catalog = {"operation": "catalog"}
+    assert sample("moex_requests_total", catalog | {"result": "error"}) == 2
+    assert sample("moex_requests_total", catalog | {"result": "success"}) == 1
+    assert sample("moex_retries_total", catalog) == 2
+    assert sample("moex_request_duration_seconds_count", catalog) == 3
+    assert sample("moex_request_duration_seconds_count", {"operation": "candles"}) == 1
+    moex.catalog(moex.deadline())
+    assert sample("moex_cache_hits_total", {"cache": "catalog"}) == 1
+    assert sample("moex_cache_misses_total", {"cache": "catalog"}) == 1
 
 
 @pytest.mark.parametrize(

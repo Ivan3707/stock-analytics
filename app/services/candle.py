@@ -1,3 +1,4 @@
+import logging
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime
 from threading import Lock
@@ -6,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.exceptions import ApiError, instrument_not_found
+from app.core.logging import event
+from app.core.metrics import Metrics
 from app.integrations.moex.cache import TTLCache
 from app.integrations.moex.client import MoexClient
 from app.integrations.moex.parser import MOSCOW
@@ -24,7 +27,8 @@ def validate_range(period: DateRange, max_days: int = 366) -> None:
 
 
 class CandleSync:
-    def __init__(self, settings: Settings, moex: MoexClient):
+    def __init__(self, settings: Settings, moex: MoexClient, *, metrics: Metrics | None = None):
+        self.metrics = metrics or Metrics()
         self.settings = settings
         self.moex = moex
         self.sync_lock = Lock()
@@ -34,17 +38,39 @@ class CandleSync:
         )
 
     def run(self, session: Session, ticker: str, period: DateRange) -> SyncResult:
+        try:
+            result = self._run(session, ticker, period)
+        except Exception:
+            self.metrics.sync.labels("error").inc()
+            event("sync_failed", logging.WARNING, ticker=ticker)
+            raise
+        outcome = "cached" if result.cached else "success"
+        self.metrics.sync.labels(outcome).inc()
+        self.metrics.candles.inc(result.candles_upserted)
+        event(
+            "sync_completed",
+            ticker=ticker,
+            result=outcome,
+            candles_upserted=result.candles_upserted,
+        )
+        return result
+
+    def _run(self, session: Session, ticker: str, period: DateRange) -> SyncResult:
         validate_range(period, self.settings.moex_sync_max_days)
         if period.date_to >= datetime.now(MOSCOW).date():
             raise ApiError(422, message="Синхронизация доступна только до текущей даты Москвы")
         key = ticker, period.date_from, period.date_to
         live = self.settings.moex_mode == "live"
         if live and (cached := self.cache.get(key)) is not None:
+            self.metrics.cache("sync", True)
             return cached.model_copy(update={"cached": True, "candles_upserted": 0})
 
         with self._sync_permit() if live else nullcontext():
             if live and (cached := self.cache.get(key)) is not None:
+                self.metrics.cache("sync", True)
                 return cached.model_copy(update={"cached": True, "candles_upserted": 0})
+            if live:
+                self.metrics.cache("sync", False)
             deadline = self.moex.deadline()
             catalog = self.moex.catalog(deadline)
             item = next((candidate for candidate in catalog if candidate.ticker == ticker), None)

@@ -78,6 +78,12 @@ def test_store_once_and_cache_after_commit(sync_setup):
     assert second.candles_received == first.candles_received == 1
     assert second.candles_upserted == 0
     assert second.synced_at == first.synced_at == NOW
+    sample = sync.metrics.registry.get_sample_value
+    assert sample("sync_operations_total", {"result": "success"}) == 1
+    assert sample("sync_operations_total", {"result": "cached"}) == 1
+    assert sample("moex_cache_hits_total", {"cache": "sync"}) == 1
+    assert sample("moex_cache_misses_total", {"cache": "sync"}) == 1
+    assert sample("candles_upserted_total") == 1
     assert calls == ["catalog", "candles", "begin", "instrument", "write_candles", "commit"]
 
 
@@ -119,6 +125,9 @@ def test_commit_failure_does_not_add_cache_entry(sync_setup):
     sync, session, calls = sync_setup(live=True, failures=[RuntimeError("commit failed")])
     with pytest.raises(RuntimeError, match="commit failed"):
         sync.run(session, "SBER", PERIOD)
+    sample = sync.metrics.registry.get_sample_value
+    assert sample("candles_upserted_total") == 0
+    assert sample("sync_operations_total", {"result": "error"}) == 1
     assert not sync.run(session, "SBER", PERIOD).cached
     assert calls.count("candles") == 2
     assert calls.count("rollback") == calls.count("commit") == 1

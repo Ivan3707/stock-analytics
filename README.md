@@ -4,6 +4,262 @@
 
 [Требования](docs/REQUIREMENTS.md) · [Архитектура](docs/ARCHITECTURE.md) · [API](docs/API.md) · [План](docs/ROADMAP.md) · [Чек-лист](docs/CHECKLIST.md) · [Прогресс](docs/PROGRESS.md)
 
+## Этап 5
+
+### 1. Проверить изменения локально
+
+Выполняйте блоки по порядку из корня проекта в Windows PowerShell. Нужен основной Docker Desktop с Linux containers. На момент приёмки этапа 4 в prod после отката остался A (0.1.0), в main — 0.1.1. [Результаты владельца](docs/PROGRESS.md#практическая-приёмка-этапа-4-владельцем) включают блокировку Trivy, повторный deploy B после тайм-аутов GHCR и rollback. В A и B нет /metrics. Сначала выпустите новый SHA.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+git status --short --branch
+uv pip install --python .venv\Scripts\python.exe -r requirements.lock
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте зависимости' }
+.\.venv\Scripts\ruff.exe check
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка Ruff' }
+.\.venv\Scripts\ruff.exe format --check
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка формата' }
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/unit
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка тестов' }
+git diff --check
+```
+
+### 2. Опубликовать изменения и запустить Jenkins
+
+Команды Git выполняет владелец после просмотра изменений. Не добавляйте локальный trivy-report.json, .env, пароли и сертификаты. Убедитесь, что в индексе только файлы этапа 5.
+
+```powershell
+git add -- .env.example pyproject.toml requirements.lock app tests/unit docker-compose.prod.yml docker-compose.monitoring.yml infrastructure/prometheus infrastructure/grafana infrastructure/loki infrastructure/alloy infrastructure/probes README.md docs
+git diff --cached --stat
+git diff --cached --check
+```
+
+```powershell
+git commit -m "feat: add application metrics, dashboards and centralized logs"
+if ($LASTEXITCODE -ne 0) { throw 'Коммит не создан' }
+git push origin main
+if ($LASTEXITCODE -ne 0) { throw 'Публикация не удалась' }
+$sha = git rev-parse HEAD
+```
+
+В Jenkins запустите существующий job stock-analytics с пустым ROLLBACK_SHA, выключенным DEMO_CRITICAL и MOEX_TARGET=mock. Проверьте тесты, Trivy, push, deploy и smoke. Поиск и sync без WireMock не вызывайте. При тайм-ауте GHCR повторный deploy через ROLLBACK_SHA применим только к уже опубликованному и проверенному SHA.
+
+### 3. Сверить релиз на Deploy Engine
+
+```powershell
+docker info --format '{{.ID}} {{.Driver}}'
+docker network inspect stock-analytics-prod-app --format '{{.Name}}'
+function Get-StockProductionApp {
+    docker ps -q --filter label=com.docker.compose.project=stock-analytics-prod --filter label=com.docker.compose.service=app
+}
+$appId = Get-StockProductionApp
+if (-not $appId) { throw 'Нет prod app' }
+$image = docker inspect --format '{{.Config.Image}}' $appId
+if ($image -ne "ghcr.io/ivan3707/stock-analytics:$sha") { throw 'Другой SHA' }
+$base = 'http://127.0.0.1:8001'
+Invoke-RestMethod "$base/health" -TimeoutSec 5
+docker stats --no-stream
+```
+
+Проверьте пути внутри Linux VM без изменения настроек. Сокет containerd может находиться в другом каталоге. При нескольких кандидатах проверьте, какой использует Docker, затем подтвердите наличием метрик app и db на шаге 10.
+
+```powershell
+docker run --rm --mount type=bind,source=/,target=/rootfs,readonly docker:29.10.2-cli sh -c 'ls -ld /rootfs/sys/fs/cgroup /rootfs/proc; find /rootfs/run -name containerd.sock -type s'
+$env:CADVISOR_CONTAINERD_SOCKET = '/run/containerd/containerd.sock'
+```
+
+Задайте найденный путь без префикса /rootfs, например /run/docker/containerd/containerd.sock, если это фактический путь. Не переключайте image store. Не выдавайте cAdvisor privileged.
+
+### 4. Задать учётную запись Grafana
+
+Используйте отдельный пароль из менеджера паролей. Следующий блок запрашивает его без вывода в терминал. Не используйте пароль PostgreSQL. Переменные действуют в текущем PowerShell. В новом окне повторите настройку с тем же паролем. Grafana инициализирует администратора при создании своей БД.
+
+```powershell
+$grafanaLogin = Get-Credential -UserName 'admin' -Message 'Локальная Grafana'
+$env:GRAFANA_ADMIN_USER = $grafanaLogin.UserName
+$env:GRAFANA_ADMIN_PASSWORD = $grafanaLogin.GetNetworkCredential().Password
+Remove-Variable grafanaLogin
+$mon = @('-p','stock-analytics-monitoring','-f','docker-compose.monitoring.yml')
+```
+
+### 5. Проверить Compose
+
+```powershell
+docker compose @mon config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка Compose' }
+docker compose @mon config --services
+```
+
+Не выводите полный config, inspect с окружением или содержимое переменных. В списке должно быть пять сервисов.
+
+### 6. Запустить мониторинг
+
+```powershell
+docker compose @mon up -d --build --wait --wait-timeout 240
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте ps и диагностику ниже' }
+```
+
+Собираются только два инфраструктурных образа с утилитой проверки готовности. В [Loki](https://github.com/grafana/loki/blob/v3.6.3/cmd/loki/Dockerfile) используется distroless, в [Alloy](https://github.com/grafana/alloy/blob/v1.12.2/Dockerfile) наличие HTTP-клиента не гарантируется. Для обеих целей сборки копируется статический BusyBox. Jenkins, DinD, prod app и БД не входят в этот проект.
+
+### 7. Проверить сервисы и конфигурацию
+
+```powershell
+docker compose @mon ps
+docker compose @mon exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+docker compose @mon exec -T alloy /bin/alloy validate /etc/alloy/config.alloy
+docker compose @mon exec -T loki /usr/bin/loki -config.file=/etc/loki/loki.yml -verify-config=true
+if ((Get-StockProductionApp) -ne $appId) { throw 'Контейнер app сменился' }
+```
+
+### 8. Проверить экспорт приложения
+
+```powershell
+$metrics = Invoke-WebRequest "$base/metrics" -UseBasicParsing -TimeoutSec 5
+$metrics.StatusCode
+$metrics.Headers['Content-Type']
+$metrics.Content -split "\n" | Select-String '^# TYPE |^database_up '
+```
+
+Ожидаются HTTP 200, text/plain и database_up 1 после успешного /health. Новые серии с метками появляются при первом событии.
+
+### 9. Проверить Prometheus Targets
+
+Подождите минимум два интервала опроса. Откройте http://127.0.0.1:9090/targets. Оба target должны быть UP.
+
+```powershell
+$prom = 'http://127.0.0.1:9090'
+(Invoke-RestMethod "$prom/api/v1/targets").data.activeTargets |
+    Select-Object scrapeUrl,health,lastError
+function Get-StockPromQuery([string]$Expression) {
+    $q = [uri]::EscapeDataString($Expression)
+    (Invoke-RestMethod "$prom/api/v1/query?query=$q").data.result |
+        ForEach-Object { [pscustomobject]@{ Job=$_.metric.job; Service=$_.metric.service; Value=$_.value[1] } }
+}
+Get-StockPromQuery 'up'
+Get-StockPromQuery 'database_up'
+```
+
+### 10. Подтвердить контейнерные метрики
+
+```powershell
+Get-StockPromQuery 'sum by(service)(rate(container_cpu_usage_seconds_total{project="stock-analytics-prod",service=~"app|db"}[2m]))'
+Get-StockPromQuery 'sum by(service)(container_memory_working_set_bytes{project="stock-analytics-prod",service=~"app|db"})'
+Get-StockPromQuery 'sum by(service)(rate(container_network_receive_bytes_total{project="stock-analytics-prod"}[2m]))'
+Get-StockPromQuery 'sum by(service)(rate(container_network_transmit_bytes_total{project="stock-analytics-prod"}[2m]))'
+```
+
+Нужны строки app и db для CPU и RAM. Нулевой CPU при простое возможен. Пустая выдача не подтверждает работу. Системные файлы и сокет Docker предоставлены [cAdvisor](https://github.com/google/cadvisor/tree/v0.55.1) для чтения метаданных контейнеров, cgroups и proc. Общий namespace cgroup не создаёт вторую машину. Даже read-only mount Docker Socket даёт cAdvisor и Alloy полномочия Docker API. Запускайте только доверенные образы в локальной среде.
+
+### 11. Проверить provisioning
+
+Откройте http://127.0.0.1:3000 и войдите под созданной учётной записью. В Connections → Data sources должны быть Prometheus и Loki. В Dashboards → Stock Analytics найдите Application и Infrastructure. Выберите интервал Last 15 minutes. Если папка отсутствует, проверьте логи grafana и пути provisioning. Дашборды загружаются из репозитория, ручной импорт не нужен.
+
+### 12. Создать несколько запросов без MOEX
+
+Дождитесь первого scrape. Следующие обращения только читают БД или проверяют маршрутизацию и параметры. Два последних запроса должны дать 422 и 404.
+
+```powershell
+$api = "$base/api/v1/instruments"
+$response = Invoke-WebRequest $api -UseBasicParsing -TimeoutSec 5
+$requestId = $response.Headers['X-Request-ID'] | Select-Object -First 1
+if ($requestId -notmatch '^[0-9a-f]{32}$') { throw 'Проверьте X-Request-ID' }
+$requestId
+Start-Sleep -Seconds 20
+1..4 | ForEach-Object { Invoke-WebRequest $api -UseBasicParsing -TimeoutSec 5 | Out-Null }
+foreach ($path in @('?limit=0','/NO_SUCH_TICKER/analysis?date_from=2025-01-01&date_to=2025-01-03')) {
+    try {
+        Invoke-WebRequest "$api$path" -UseBasicParsing -TimeoutSec 5 | Out-Null
+        throw 'Ожидалась ошибка'
+    } catch {
+        $expected = if ($path.StartsWith('?')) { 422 } else { 404 }
+        if ([int]$_.Exception.Response.StatusCode -ne $expected) { throw }
+        Write-Host "HTTP $expected"
+    }
+}
+```
+
+### 13. Сверить графики
+
+Подождите ещё 20–30 секунд, затем выполните запросы.
+
+```powershell
+Get-StockPromQuery 'sum by(status)(http_requests_total{route!="/health"})'
+Get-StockPromQuery 'sum(rate(http_requests_total{route!="/health"}[2m]))'
+Get-StockPromQuery 'histogram_quantile(0.95,sum by(le)(rate(http_request_duration_seconds_bucket{route!="/health"}[2m])))'
+```
+
+Проверьте RPS, рост счётчиков, 4xx и перцентили. Первая серия может появиться с ненулевым начальным значением, rate и increase требуют нескольких наблюдений. Маленькая выборка подходит для проверки сбора, её недостаточно для оценки производительности. Серверное время до заголовков отличается от будущего измерения JMeter. Короткий запрос может пройти между опросами Gauge. Панели MOEX и sync до появления безопасного источника данных могут оставаться пустыми. Проверка успешного sync и нагрузка относятся к следующему этапу.
+
+### 14. Сверить Docker и Loki
+
+```powershell
+docker logs --since 10m $appId 2>&1 | Select-String -SimpleMatch $requestId
+docker compose @mon exec -T alloy /busybox wget -qO- http://loki:3100/ready
+docker compose @mon exec -T alloy /busybox wget -qO- http://127.0.0.1:12345/-/ready
+```
+
+В Docker найдите одну JSON-запись request_completed со значением из X-Request-ID. В Grafana Explore выберите Loki и выполните LogQL.
+
+```logql
+{service="stock-analytics",environment="production"} | json | event="request_completed"
+```
+
+### 15. Найти один запрос
+
+Вставьте ID из PowerShell вместо REQUEST_ID. Сверьте метод, шаблон маршрута и статус с Docker. Не включайте в скриншоты секреты.
+
+```logql
+{service="stock-analytics",environment="production"} | json | request_id="REQUEST_ID"
+```
+
+### 16. Проверить переобнаружение после deploy
+
+Оставьте мониторинг включённым. При следующем выпуске другого проверенного SHA с поддержкой метрик и логов используйте тот же Jenkins job в mock. Повторный запуск неизменённого SHA может оставить прежний контейнер. Откат к A или B уберёт инструментацию.
+
+```powershell
+$newAppId = Get-StockProductionApp
+if (-not $newAppId -or $newAppId -eq $appId) { throw 'Нужен новый контейнер app' }
+Start-Sleep -Seconds 20
+$newRequest = Invoke-WebRequest $api -UseBasicParsing -TimeoutSec 5
+$newRequest.Headers['X-Request-ID']
+docker compose @mon ps
+```
+
+Найдите новый ID в Explore без перезапуска Alloy. При достаточном интервале времени должны находиться записи обоих контейнеров. Снова проверьте targets. Сохраните факт смены ID контейнера.
+
+### 17. Ресурсы и диагностика
+
+```powershell
+docker stats --no-stream
+docker compose @mon stats --no-stream
+docker compose @mon logs --tail 40 cadvisor alloy loki
+docker compose @mon exec -T alloy /busybox wget -qO- http://loki:3100/loki/api/v1/labels
+docker compose @mon exec -T alloy /busybox wget -qO- http://cadvisor:8080/metrics |
+    Select-String '^container_(cpu_usage_seconds_total|memory_working_set_bytes).*stock-analytics-prod' |
+    Select-Object -First 12
+docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' $newAppId
+```
+
+Если шаг 16 отложен, в последней команде используйте $appId. В Docker Desktop доступно около 3,528 ГиБ. До мониторинга измерено около 1,74 ГиБ. Сравните с замером после запуска, через 10–15 минут и во время CI. Дополнительные 800 МиБ — ориентир. При нехватке RAM остановите мониторинг и проверьте потребление отдельных сервисов. Жёсткие лимиты не заданы.
+
+- Нет данных cAdvisor — сравните сырую выдачу и Prometheus. Проверьте com.docker.compose.project и service, доступ к /rootfs/proc и cgroups, сообщения о containerd, Docker API и permission denied. При исправлении пути на шаге 3 пересоздайте только cAdvisor командой `docker compose @mon up -d --no-deps --force-recreate cadvisor`. Если статистики нет, сохраните диагностику как ограничение Docker Desktop.
+- Нет логов — проверьте JSON в Docker, метки stock-analytics-prod и app, готовность Loki и Alloy, сообщения о подключении к socket и HTTP-ответы Loki. Убедитесь, что выбран нужный временной интервал. Неструктурированные служебные строки в Loki отбрасываются.
+- Не готовы сервисы — проверьте `docker compose @mon logs --tail 40 grafana prometheus` и наличие внешней prod-сети. При ошибке прав доступа не меняйте глобальные настройки Docker.
+
+### 18. Остановить мониторинг
+
+```powershell
+docker compose @mon down
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка остановки мониторинга' }
+docker volume ls --filter label=com.docker.compose.project=stock-analytics-monitoring
+Invoke-RestMethod "$base/health"
+Remove-Item Env:GRAFANA_ADMIN_PASSWORD,Env:GRAFANA_ADMIN_USER,Env:CADVISOR_CONTAINERD_SOCKET -ErrorAction SilentlyContinue
+```
+
+Не используйте -v. Перед удалением внешней сети prod сначала остановите мониторинг. Для проверки сохранности повторите шаги 3–7 и откройте прошлый интервал в Grafana. Для подтверждения retention отдельно проверьте старые записи спустя 72 часа с запасом на цикл Compactor и задержку удаления.
+
+**Скриншоты для отчёта.** Сохраните успешный SHA и smoke в Jenkins, состояние пяти сервисов, /metrics, оба targets UP, CPU и RAM app/db, автоматические источники и оба дашборда, один ID в ответе, Docker и Explore, смену контейнера и появление его логов, docker stats. Не показывайте пароли, токены или содержимое окружения.
+
 ## Этап 4. Jenkins CI/CD на Windows
 
 Эти шаги выполняет владелец после публикации файлов этапа 4 в доверенной ветке `main` [GitHub](https://github.com/Ivan3707/stock-analytics). Запускайте блоки по очереди из корня проекта в одном окне Windows PowerShell. Локальный `.env` менять не нужно. Для CI используются отдельные проекты, порты и тома.
@@ -121,7 +377,7 @@ ID должны различаться. Jenkins и DinD видны на Deploy E
 |---|---|---|
 | Checkout, Check Engines | Jenkins | Полный SHA main, разные доступные Engine |
 | Prepare Tests, Lint | DinD | Python 3.12 из Dockerfile.test, обе проверки Ruff |
-| Unit Tests, Integration Tests | DinD | Ориентир 153 и 7 успешных тестов, нет пропуска integration |
+| Unit Tests, Integration Tests | DinD | На этапе 4 прошли 153 и 7. После этапа 5 ожидаются 162 и 7, проверьте запуск integration |
 | Docker Build | DinD | Образ с полным SHA, OCI source и revision |
 | Trivy Security Scan | Jenkins | Сканируется архив из DinD, отчёт trivy.json в Artifacts |
 | Push to GHCR | DinD | Опубликован SHA после успешного сканирования |

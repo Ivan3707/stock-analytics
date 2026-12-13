@@ -1,0 +1,55 @@
+discovery.docker "production" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=stock-analytics-prod", "com.docker.compose.service=app"]
+  }
+}
+
+discovery.relabel "application" {
+  targets = discovery.docker.production.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_com_docker_compose_service"]
+    separator     = ";"
+    regex         = "stock-analytics-prod;app"
+    action        = "keep"
+  }
+  rule {
+    target_label = "service"
+    replacement  = "stock-analytics"
+  }
+  rule {
+    target_label = "environment"
+    replacement  = "production"
+  }
+}
+
+loki.source.docker "application" {
+  host             = "unix:///var/run/docker.sock"
+  targets          = discovery.relabel.application.output
+  refresh_interval = "10s"
+  forward_to       = [loki.process.application.receiver]
+}
+
+loki.process "application" {
+  stage.json {
+    expressions   = { level = "level" }
+    drop_malformed = true
+  }
+  stage.labels {
+    values = { level = "level" }
+  }
+  stage.label_keep {
+    values = ["service", "environment", "level"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

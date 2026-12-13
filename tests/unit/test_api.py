@@ -121,6 +121,7 @@ def test_openapi_documents_endpoints_and_error_schema(api):
     schema = client.get("/openapi.json").json()
     assert set(schema["paths"]) == {
         "/health",
+        "/metrics",
         BASE,
         f"{BASE}/search",
         f"{BASE}/{{ticker}}",
@@ -132,6 +133,9 @@ def test_openapi_documents_endpoints_and_error_schema(api):
     }
     for path, methods in schema["paths"].items():
         operation = next(iter(methods.values()))
+        if path == "/metrics":
+            assert "text/plain" in operation["responses"]["200"]["content"]
+            continue
         status = "503" if path == "/health" else "422"
         error = operation["responses"][status]["content"]["application/json"]["schema"]
         assert error["$ref"] == "#/components/schemas/ErrorResponse"

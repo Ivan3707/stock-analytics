@@ -4,8 +4,8 @@
 1. Базовый backend: настройки, БД/миграции, API поиска, списка, details, sync, candles, health; MOEX client/parser/limiter/cache/retry; unit-тесты соответствующей логики, подготовить интеграционные тесты PostgreSQL (не запускать без разрешения). Не делать аналитику, Docker, CI/CD.
 2. Аналитика: SMA/EMA/RSI/MACD, статистика и сводка, API, unit и подготовка integration tests. Ruff, unit. Завершить функциональный backend.
 3. Контейнеризация: multi-stage non-root, Compose, healthchecks, миграции, env, локальный запуск. Владелец выполняет Docker build/up и интеграционные/E2E проверки, включая малое число live MOEX-запросов для сверки формата (не нагрузка).
-4. CI/CD реализован в файлах проекта. Владелец запускает Jenkins на Docker Desktop, проверяет сборку в DinD по TLS, Trivy fail CRITICAL, публикацию SHA через Credentials в GHCR, deploy через Docker Socket, smoke и ручной rollback. Два Engine на одном ноутбуке эмулируют разделение. Требования Б2 и отдельная машина В3 требуют согласования с преподавателем.
-5. Мониторинг и логи: Prometheus/Grafana, cAdvisor, Loki/Alloy, provisioning; владелец запускает и проверяет.
+4. CI/CD принят владельцем. Проверены Jenkins, DinD по TLS, Trivy fail CRITICAL, Credentials, GHCR, deploy через Docker Socket, smoke и откат A → B → A. Для B понадобился отдельный повтор deploy. Два Engine на одном ноутбуке эмулируют разделение. Б2 и отдельная машина В3 требуют согласования с преподавателем.
+5. Мониторинг и логи реализованы. Владелец выпускает новый SHA, запускает отдельный Compose, проверяет Prometheus, cAdvisor, Grafana, Loki, Alloy, переобнаружение app и расход RAM.
 6. JMeter + WireMock: JMX, assertions, параметризация, ступени, HTML, quality gate, отдельная тестовая БД, отсутствие live API, CI stage, cleanup/restore/smoke. Владелец запускает измерения, фиксирует SLO и точку насыщения.
 7. Приёмка: проверка каждого требования, исправления, доказательства rollback/Trivy/логов, отчёт Word и защита.
 

@@ -15,6 +15,8 @@ import httpx
 
 from app.core.config import Settings
 from app.core.exceptions import ApiError
+from app.core.logging import event
+from app.core.metrics import Metrics
 from app.integrations.moex.cache import TTLCache
 from app.integrations.moex.parser import (
     CANDLE_FIELDS,
@@ -32,11 +34,17 @@ from app.schemas.instrument import InstrumentItem
 MARKET_PATH = "engines/stock/markets/shares"
 BOARD_PATH = f"{MARKET_PATH}/boards/TQBR"
 TRANSIENT_STATUSES = {500, 502, 503, 504}
-logger = logging.getLogger(__name__)
 
 
 class MoexClient:
-    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        settings: Settings,
+        transport: httpx.BaseTransport | None = None,
+        *,
+        metrics: Metrics | None = None,
+    ):
+        self.metrics = metrics or Metrics()
         self.settings = settings
         self.http = httpx.Client(
             base_url=settings.moex_base_url,
@@ -60,11 +68,13 @@ class MoexClient:
     def catalog(self, deadline: float) -> tuple[InstrumentItem, ...]:
         cached = self.catalog_cache.get("TQBR")
         if cached is not None:
+            self.metrics.cache("catalog", True)
             return cached
         if not self.catalog_lock.acquire(timeout=remaining(deadline)):
             raise ApiError(504)
         try:
             cached = self.catalog_cache.get("TQBR")
+            self.metrics.cache("catalog", cached is not None)
             if cached is not None:
                 return cached
             rows = self._catalog_rows(f"{BOARD_PATH}/securities.json", deadline)
@@ -127,10 +137,20 @@ class MoexClient:
         raise ApiError(502, message="Пагинация MOEX не завершилась в пределах лимита страниц")
 
     def _get(self, path: str, params: dict, deadline: float) -> dict:
+        operation = "candles" if path.endswith("/candles.json") else "catalog"
         for attempt in range(self.settings.moex_max_retries + 1):
             permit = self.limiter.permit(deadline) if self.limiter else nullcontext()
             with permit:
-                result, error, temporary, cooldown = self._attempt(path, params, deadline)
+                budget = remaining(deadline)
+                if attempt:
+                    self.metrics.retries.labels(operation).inc()
+                    event("moex_retry", logging.WARNING, operation=operation, retry=attempt)
+                with self.metrics.moex_duration.labels(operation).time():
+                    result, error, temporary, cooldown = self._attempt(
+                        path, params, deadline, budget
+                    )
+                outcome = "success" if error is None else "error"
+                self.metrics.moex.labels(operation, outcome).inc()
                 if self.limiter:
                     cooldown = self.limiter.record(temporary_failure=temporary, cooldown=cooldown)
             if error is None:
@@ -145,8 +165,7 @@ class MoexClient:
             sleep(delay)
         raise AssertionError("At least one request attempt is required")
 
-    def _attempt(self, path: str, params: dict, deadline: float):
-        budget = remaining(deadline)
+    def _attempt(self, path: str, params: dict, deadline: float, budget: float):
         timeout = httpx.Timeout(
             min(self.settings.moex_read_timeout, budget),
             connect=min(self.settings.moex_connect_timeout, budget),
@@ -155,7 +174,12 @@ class MoexClient:
             with self.http.stream("GET", path, params=params, timeout=timeout) as response:
                 status = response.status_code
                 if status != 200:
-                    logger.warning("MOEX HTTP response status=%d", status)
+                    event(
+                        "moex_http_error",
+                        logging.WARNING,
+                        status_code=status,
+                        message=f"MOEX HTTP response status={status}",
+                    )
                 if status in {401, 403, 429}:
                     # Preserve the shared cooldown even if headers arrived after the deadline.
                     cooldown = _retry_after(response.headers) if status == 429 else 900
@@ -206,11 +230,21 @@ def _log_request_error(exc: httpx.RequestError) -> None:
     cause: BaseException | None = exc
     while cause is not None:
         if isinstance(cause, ssl.SSLError):
-            reason = getattr(cause, "verify_message", None) or cause.reason or type(cause).__name__
-            logger.warning("MOEX request failed type=%s tls_reason=%s", type(exc).__name__, reason)
+            reason = getattr(cause, "verify_message", None)
+            if reason not in {
+                "self-signed certificate in certificate chain",
+                "unable to get local issuer certificate",
+                "certificate has expired",
+            }:
+                reason = type(cause).__name__
+            event(
+                "moex_tls_error",
+                logging.WARNING,
+                message=f"type={type(exc).__name__} tls_reason={reason}",
+            )
             return
         cause = cause.__cause__
-    logger.warning("MOEX request failed type=%s", type(exc).__name__)
+    event("moex_request_error", logging.WARNING, error_type=type(exc).__name__)
 
 
 def _reject_constant(value: str):

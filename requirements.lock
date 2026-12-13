@@ -44,6 +44,8 @@ packaging==26.4
     # via pytest
 pluggy==1.7.0
     # via pytest
+prometheus-client==0.23.1
+    # via stock-analytics (pyproject.toml)
 psycopg==3.2.9
     # via stock-analytics (pyproject.toml)
 psycopg-binary==3.2.9 ; implementation_name != 'pypy'

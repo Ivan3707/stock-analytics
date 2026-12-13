@@ -9,6 +9,7 @@ def test_entrypoint_uses_one_settings_instance(monkeypatch):
     factory = Mock()
     run = Mock()
     monkeypatch.setattr(__main__, "Settings", load)
+    monkeypatch.setattr(__main__, "configure_logging", Mock())
     monkeypatch.setattr(__main__, "create_app", factory)
     monkeypatch.setattr(__main__.uvicorn, "run", run)
     __main__.main()
@@ -16,3 +17,4 @@ def test_entrypoint_uses_one_settings_instance(monkeypatch):
     factory.assert_called_once_with(settings)
     assert run.call_args.args == (factory.return_value,)
     assert run.call_args.kwargs["workers"] == 1
+    assert run.call_args.kwargs["access_log"] is False

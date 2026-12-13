@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from contextlib import asynccontextmanager
 
 import httpx
@@ -39,7 +39,7 @@ def create_app(
         finally:
             engine.dispose()
 
-    app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version="0.1.1", lifespan=lifespan)
 
     @app.exception_handler(ApiError)
     async def api_error(_request: Request, exc: ApiError):

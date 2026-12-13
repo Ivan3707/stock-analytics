@@ -11,5 +11,7 @@
 **/.env
 **/.env.*
 **/certs/
+**/*.pem
+**/*.key
 **/__pycache__/
 **/*.py[cod]

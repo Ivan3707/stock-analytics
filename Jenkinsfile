@@ -1,0 +1,140 @@
+pipeline {
+    agent any
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))
+        timeout(time: 60, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'ROLLBACK_SHA', defaultValue: '', description: 'Previous published SHA, empty for release')
+        booleanParam(name: 'DEMO_CRITICAL', defaultValue: false, description: 'Scan only a legacy image, never publish or deploy')
+        choice(name: 'MOEX_TARGET', choices: ['mock', 'live', 'live-with-ca'], description: 'Target application mode')
+    }
+    environment {
+        REPOSITORY = 'ghcr.io/ivan3707/stock-analytics'
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+                script {
+                    env.SOURCE_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    def previous = params.ROLLBACK_SHA?.trim() ?: ''
+                    if (previous && (!(previous ==~ /[0-9a-f]{40}/) || params.DEMO_CRITICAL)) {
+                        error('Use one previous full SHA without demo mode')
+                    }
+                    env.IMAGE_TAG = previous ?: env.SOURCE_SHA
+                    env.ROLLBACK = previous ? 'yes' : 'no'
+                    env.MOEX_MODE = params.MOEX_TARGET?.startsWith('live') ? 'live' : 'mock'
+                    env.MOEX_BASE_URL = env.MOEX_MODE == 'live' ? 'https://iss.moex.com/iss' : 'http://127.0.0.1:8080/iss'
+                    env.MOEX_CA_FILE = params.MOEX_TARGET == 'live-with-ca' ? '/app/certs/moex-ca.pem' : ''
+                    currentBuild.description = params.DEMO_CRITICAL ? 'Scan demo' : "Rollback=${env.ROLLBACK} ${env.IMAGE_TAG}"
+                }
+            }
+        }
+        stage('Check Engines') {
+            options { timeout(time: 2, unit: 'MINUTES') }
+            steps {
+                sh '''
+                    set -eu
+                    build=$(sh scripts/engine.sh build-engine info --format '{{.ID}}')
+                    deploy=$(sh scripts/engine.sh deploy-engine info --format '{{.ID}}')
+                    echo "Build ID=$build Deploy ID=$deploy"
+                    test -n "$build"
+                    test -n "$deploy"
+                    test "$build" != "$deploy"
+                    sh scripts/engine.sh build-engine compose version
+                    trivy --version
+                '''
+            }
+        }
+        stage('Tests') {
+            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            options { timeout(time: 18, unit: 'MINUTES') }
+            stages {
+                stage('Prepare Tests') {
+                    steps { sh 'sh scripts/ci-tests.sh prepare' }
+                }
+                stage('Lint') {
+                    steps { sh 'sh scripts/ci-tests.sh lint' }
+                }
+                stage('Unit Tests') {
+                    steps { sh 'sh scripts/ci-tests.sh unit' }
+                }
+                stage('Integration Tests') {
+                    steps { sh 'sh scripts/ci-tests.sh integration' }
+                }
+            }
+            post {
+                always { sh 'sh scripts/ci-tests.sh cleanup' }
+            }
+        }
+        stage('Docker Build') {
+            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            options { timeout(time: 12, unit: 'MINUTES') }
+            steps {
+                sh '''
+                    sh scripts/engine.sh build-engine build --load --pull \
+                        --label org.opencontainers.image.source=https://github.com/Ivan3707/stock-analytics \
+                        --label "org.opencontainers.image.revision=$IMAGE_TAG" \
+                        -t "$REPOSITORY:$IMAGE_TAG" .
+                '''
+            }
+        }
+        stage('Trivy Security Scan') {
+            when { expression { env.ROLLBACK == 'no' } }
+            options { timeout(time: 16, unit: 'MINUTES') }
+            steps {
+                script {
+                    if (params.DEMO_CRITICAL) {
+                        sh '''
+                            sh scripts/engine.sh build-engine pull python:3.8-slim-buster
+                            sh scripts/scan.sh python:3.8-slim-buster trivy.json
+                        '''
+                        error('Demo stopped without CRITICAL findings. Check the report.')
+                    } else {
+                        sh 'sh scripts/scan.sh "$REPOSITORY:$IMAGE_TAG" trivy.json'
+                    }
+                }
+            }
+            post {
+                always { archiveArtifacts artifacts: 'trivy.json', allowEmptyArchive: true }
+            }
+        }
+        stage('Push to GHCR') {
+            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            options { timeout(time: 8, unit: 'MINUTES') }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'ghcr-push', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_TOKEN')]) {
+                    sh 'sh scripts/publish.sh'
+                }
+            }
+        }
+        stage('Deploy or Rollback') {
+            when { expression { !params.DEMO_CRITICAL } }
+            options { timeout(time: 10, unit: 'MINUTES') }
+            steps {
+                withCredentials([
+                    usernamePassword(credentialsId: 'ghcr-pull', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_TOKEN'),
+                    string(credentialsId: 'prod-postgres-password', variable: 'POSTGRES_PASSWORD')
+                ]) {
+                    sh '''
+                        set +x
+                        if [ "$ROLLBACK" = yes ]; then
+                            sh scripts/rollback.sh "$IMAGE_TAG"
+                        else
+                            sh scripts/deploy.sh
+                        fi
+                    '''
+                }
+            }
+        }
+        stage('Smoke Test') {
+            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            options { timeout(time: 1, unit: 'MINUTES') }
+            steps { sh 'sh scripts/smoke_test.sh' }
+        }
+    }
+}

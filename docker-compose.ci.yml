@@ -1,0 +1,47 @@
+name: stock-analytics-ci
+services:
+  docker:
+    image: docker:29.10.2-dind
+    hostname: docker
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+      DOCKER_TLS_SAN: DNS:docker
+    volumes:
+      - build_data:/var/lib/docker
+      - build_ca:/certs/ca
+      - build_client:/certs/client
+    healthcheck:
+      test: ["CMD", "docker", "--host=tcp://docker:2376", "--tlsverify", "--tlscacert=/certs/client/ca.pem", "--tlscert=/certs/client/cert.pem", "--tlskey=/certs/client/key.pem", "info", "--format", "{{.ID}}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  jenkins:
+    build: ./infrastructure/jenkins
+    group_add:
+      - "${DOCKER_SOCKET_GID:?Set DOCKER_SOCKET_GID}"
+    environment:
+      JAVA_OPTS: -Xms128m -Xmx512m
+      TRIVY_CACHE_DIR: /var/jenkins_home/trivy-cache
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - build_client:/certs/client:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      docker:
+        condition: service_healthy
+    stop_grace_period: 60s
+
+networks:
+  default:
+    name: stock-analytics-ci-management
+
+volumes:
+  build_data:
+  build_ca:
+  build_client:
+  jenkins_home:

@@ -60,8 +60,14 @@ README.md
 ## Конфигурация
 pydantic-settings, переменные: APP_NAME, APP_ENV, APP_HOST, APP_PORT, LOG_LEVEL, POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, MOEX_BASE_URL, MOEX_MODE, MOEX_CONNECT_TIMEOUT=3, MOEX_READ_TIMEOUT=10, MOEX_OPERATION_TIMEOUT=60, MOEX_REQUEST_INTERVAL=1.0, MOEX_MAX_RETRIES=2, MOEX_MAX_PAGES=20, MOEX_CATALOG_TTL=3600, MOEX_SYNC_TTL=900, MOEX_SYNC_CACHE_SIZE=256, MOEX_SYNC_MAX_DAYS=366. Позже GRAFANA_ADMIN_USER/PASSWORD, APP_IMAGE, IMAGE_TAG. Не хранить секреты; `.env.example` без реальных паролей. Валидировать live rate не ниже 1 секунды. Не логировать URL с credentials.
 
-## Инфраструктура (последующие этапы)
-Машина 1: Jenkins, линтер, unit+integration tests, Docker build, Trivy, GHCR push, SSH, JMeter. Машина 2: приложение, PostgreSQL, Prometheus, Grafana, Loki, Alloy, cAdvisor, WireMock (только тестовый режим). Две отдельные машины, SSH; Windows PowerShell для локальной работы, Linux shell для deployment. Конкретные хосты согласуются позже. Compose local build; prod pull готового образа по SHA (никакой сборки); healthchecks, service_healthy, миграции перед стартом, smoke. Rollback предыдущего успешного SHA, не обещать обратимость несовместимых миграций: для демонстрации использовать совместимые изменения. GHCR и SSH через Jenkins Credentials.
+## Инфраструктура этапа 4
+Один ноутбук Windows с Docker Desktop и WSL 2. Jenkins (один executor) и привилегированный DinD работают на основном Engine. Jenkins обращается к DinD через TLS по внутренней сети и к Docker Desktop через Unix socket. Два хранилища образов и два ID Engine, общее ядро. SSH не используется. Исходные требования [Б2 и В3](REQUIREMENTS.md) об отдельных машинах требуют согласования с преподавателем.
+
+1. Checkout доверенной main. В DinD передаётся контекст сборки. Runner Python 3.12 и PostgreSQL с tmpfs работают в изолированной сети. После Ruff и двух наборов pytest тестовый проект удаляется даже при ошибке.
+2. DinD собирает runtime с полным SHA. Jenkins сканирует временный архив этого образа через Trivy. CRITICAL или ошибка сканера блокирует публикацию. Jenkins хранит JSON-отчёт. Передача на Deploy Engine только через GHCR.
+3. Compose stock-analytics-prod получает готовый образ, поднимает PostgreSQL с отдельным томом и приложение с миграциями. Временный контейнер проверяет HTTP /health по имени app. Откат использует тот же Compose и ранее опубликованный SHA без downgrade БД. Постоянный пароль БД и раздельные токены GHCR находятся в Jenkins Credentials.
+
+## Последующие этапы
 
 Pipeline: checkout → Ruff → unit → integration → build → Trivy (fail CRITICAL) → push → deploy → smoke → load test → quality gate → archive (always); после load test восстановить обычный режим даже при failure и выполнить smoke. Тестовая БД изолирована; не допускать реальных MOEX-запросов в нагрузочной стадии. CI/CD сценарий и rollback проверяются владельцем.
 

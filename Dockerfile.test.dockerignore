@@ -1,0 +1,17 @@
+**
+!Dockerfile.test
+!requirements.lock
+!pyproject.toml
+!alembic.ini
+!app/
+!app/**
+!migrations/
+!migrations/**
+!tests/
+!tests/**
+**/.env*
+**/certs/
+**/*.pem
+**/*.key
+**/__pycache__/
+**/*.py[cod]

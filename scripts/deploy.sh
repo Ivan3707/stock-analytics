@@ -1,0 +1,11 @@
+#!/bin/sh
+. scripts/registry.sh
+: "${POSTGRES_PASSWORD:?Missing permanent PostgreSQL password}"
+prod() {
+    sh scripts/engine.sh deploy-engine compose --env-file /dev/null \
+        -p stock-analytics-prod -f docker-compose.prod.yml "$@"
+}
+prod config --quiet
+login deploy-engine
+prod pull
+prod up --no-build --pull never --wait --wait-timeout 180

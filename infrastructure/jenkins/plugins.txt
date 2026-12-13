@@ -1,0 +1,9 @@
+git
+workflow-job
+workflow-cps
+workflow-scm-step
+workflow-multibranch
+pipeline-model-definition
+workflow-durable-task-step
+workflow-basic-steps
+credentials-binding

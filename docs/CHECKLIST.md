@@ -4,28 +4,28 @@
 
 | ID | Критерий | Статус | Подтверждение |
 |---|---|---|---|
-| А1 | GitHub repo | TODO | URL, commit |
+| А1 | GitHub repo | VERIFIED | Владелец подтвердил [репозиторий](https://github.com/Ivan3707/stock-analytics), main, c43d550 до этапа 4 |
 | А2 | PostgreSQL, миграции, запись/чтение | VERIFIED | Владелец подтвердил миграцию `0001`, таблицы и ограничения, 7 из 7 интеграционных тестов после исправления UPSERT |
 | А3 | Docker Compose все компоненты | VERIFIED | Владелец собрал образ и запустил оба контейнера. Оба `healthy` |
 | А4 | OpenAPI/Swagger | VERIFIED | Unit-тесты проверили `/docs`, `/openapi.json`, параметры индикаторов и схемы ошибок |
 | А5 | env, .gitignore, без секретов | VERIFIED | Настройки читаются из окружения, `.env` игнорируется, в `.env.example` нет пароля |
-| Б1 | Jenkins CI/CD | TODO | Jenkinsfile, успешный run |
-| Б2 | Две отдельные машины | TODO | схема, hostnames, запуск |
-| Б3 | Ruff/тесты/build/deploy, fail gate | TODO | успешный и failing test run |
-| Б4 | Credentials | TODO | настройки без показа секретов |
-| Б5 | healthchecks/service_healthy/smoke | IMPLEMENTED | Владелец подтвердил локальную готовность обоих контейнеров. Smoke после деплоя ожидается |
+| Б1 | Jenkins CI/CD | IMPLEMENTED | Jenkinsfile и CI Compose, нужен запуск владельцем |
+| Б2 | Две отдельные машины | TODO | Два Engine на одном ноутбуке, требуется отдельное согласование с преподавателем |
+| Б3 | Ruff/тесты/build/deploy, fail gate | IMPLEMENTED | Подтвердить успешный запуск и остановку при ошибке |
+| Б4 | Credentials | IMPLEMENTED | Настроить три credentials, проверить использование без вывода секретов |
+| Б5 | healthchecks/service_healthy/smoke | IMPLEMENTED | Локальные healthchecks подтверждены, prod и HTTP smoke ожидают запуска |
 | Б6 | Prometheus/Grafana | TODO | targets UP, dashboard |
 | В1 | Multi-stage и non-root | VERIFIED | Владелец подтвердил сборку образа и UID 10001 |
-| В2 | GHCR SHA, pull, rollback | TODO | registry, два SHA, rollback smoke |
+| В2 | GHCR SHA, pull, rollback | IMPLEMENTED | Нужны два опубликованных SHA, deploy и rollback со smoke |
 | В3.1 | JMX ≥3 API, запись в БД | TODO | план, asserts, запись |
 | В3.2 | Non-GUI отдельная CI stage после deploy | TODO | Jenkins log |
 | В3.3 | HTML отчёт artifact всегда | TODO | artifact |
-| В3.4 | JMeter на другой машине | TODO | hostnames |
+| В3.4 | JMeter на другой машине | TODO | Один ноутбук, требуется согласование с преподавателем |
 | В3.5 | -J/__P, response/JSON assertions, ступени | TODO | JMX, run |
 | В3.6 | fail при >1% ошибок или p95>SLO | TODO | gate и проверка failure |
 | В3.7 | WireMock, без MOEX, отдельная БД | TODO | config, logs, network guard |
 | В3.8 | Метрики, точка насыщения и обоснование порога | TODO | JTL, HTML, Grafana, таблица |
-| В4.1 | Trivy fail CRITICAL | TODO | pipeline stage, scan/gate |
+| В4.1 | Trivy fail CRITICAL | IMPLEMENTED | Нужны JSON с CRITICAL, ошибка стадии и пропуск push/deploy |
 | В4.2 | Loki/Alloy | TODO | Grafana logs |
 | Сдача | Word, СДО, очная демонстрация | TODO | отчёт, репозиторий |
 
@@ -41,5 +41,10 @@
 
 ## После аудита этапов 1–3
 - [x] VERIFIED локально — Ruff check, format --check, 153 unit-теста, синтаксис блоков PowerShell. Проверены скрытие входных значений настроек, изоляция тестов, URL тестовой БД, ошибки ISS, cooldown и граница суток Москвы.
-- [ ] IMPLEMENTED — повторить семь интеграционных тестов после изменения проверки тестовой БД и импорта фабрики.
-- [ ] IMPLEMENTED — пересобрать приложение, проверить запуск и /health в Compose. Live-запросы для этой проверки не нужны.
+- [x] VERIFIED владельцем — после аудита прошли 7 интеграционных тестов, суммарно 160 с unit-тестами.
+- [x] VERIFIED владельцем — образ пересобран, оба сервиса healthy, /health вернул ok, в OpenAPI девять маршрутов. Live повторно не проверялся.
+
+## Этап 4
+- [x] Статически проверены YAML, shell, последовательность стадий и PowerShell. Приёмка выполняется по [README](../README.md#этап-4-jenkins-cicd-на-windows).
+- [ ] Сверить ID и хранилища Engine, доступ через TLS и GID, один executor, сохранение истории и потребление памяти.
+- [ ] Зафиксировать фактические результаты pipeline, очистку тестовых контейнеров, блокировку при CRITICAL, публикацию, smoke и rollback.

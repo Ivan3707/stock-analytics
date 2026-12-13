@@ -4,6 +4,205 @@
 
 [Требования](docs/REQUIREMENTS.md) · [Архитектура](docs/ARCHITECTURE.md) · [API](docs/API.md) · [План](docs/ROADMAP.md) · [Чек-лист](docs/CHECKLIST.md) · [Прогресс](docs/PROGRESS.md)
 
+## Этап 4. Jenkins CI/CD на Windows
+
+Эти шаги выполняет владелец после публикации файлов этапа 4 в доверенной ветке `main` [GitHub](https://github.com/Ivan3707/stock-analytics). Запускайте блоки по очереди из корня проекта в одном окне Windows PowerShell. Локальный `.env` менять не нужно. Для CI используются отдельные проекты, порты и тома.
+
+```text
+Docker Desktop (Deploy Engine)
+  Jenkins :8080 ── TLS 2376 ──> DinD (Build Engine) ── push SHA ──> GHCR
+     │                          Ruff, pytest, build                 │
+     │<── docker save ──────────┘                                   │
+     │    Trivy в Jenkins до push                                   │
+     └── Unix socket ──> Docker Desktop <────────── pull SHA ────────┘
+                          app :8001 ──> db
+```
+
+Два Engine имеют отдельные хранилища и общее ядро Linux. Это эмуляция на одном ноутбуке. **Б2 и часть В3 об отдельной машине генератора требуют согласования с преподавателем.** Исходные требования сохранены в [REQUIREMENTS](docs/REQUIREMENTS.md).
+
+### 1. Подготовить Docker Desktop
+
+Включите Linux containers и WSL 2. Проверьте свободные порты 8080 и 8001. Если PowerShell открыт заново, повторите определение GID и переменной `$ci`.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+docker version
+docker compose version
+docker info --format '{{.OSType}} {{.Architecture}} {{.ID}}'
+$ci = @('-p','stock-analytics-ci','-f','docker-compose.ci.yml')
+$gid = docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro docker:29.10.2-cli stat -c '%g' /var/run/docker.sock
+if ($LASTEXITCODE -ne 0 -or "$gid" -notmatch '^[0-9]+$') { throw 'Проверьте Docker Socket' }
+$env:DOCKER_SOCKET_GID = "$gid"
+```
+
+Ожидается Linux x86_64. Используются [Docker CLI и DinD 29.10.2](https://github.com/docker-library/official-images/blob/master/library/docker), Compose и Buildx из CLI-образа, [Trivy 0.74.0](https://github.com/aquasecurity/trivy/releases/tag/v0.74.0), [Jenkins LTS с JDK 21](https://github.com/jenkinsci/docker). Плавающий тег LTS выбран для обновлений исправлений Jenkins. Плагины разрешаются при сборке, поэтому для отчёта сохраните фактические версии.
+
+Только DinD получает privileged для вложенного daemon, контейнерных сетей и mounts. Docker API доступен внутри управляющей сети с взаимной проверкой TLS. Том клиентских ключей доступен Jenkins для чтения. CA-ключ остаётся у DinD. Jenkins работает пользователем jenkins с дополнительным GID сокета. Доступ к socket фактически даёт управление хостом Docker. Используйте только доверенную локальную среду, один job, защищённый вход и проверенную main. Не запускайте чужие PR, произвольные ветки или недоверенные задания на этом контроллере.
+
+### 2. Запустить Jenkins и DinD
+
+```powershell
+docker compose @ci config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка CI Compose' }
+docker compose @ci up -d --build --wait --wait-timeout 180
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте состояние DinD и Jenkins' }
+docker compose @ci ps
+docker compose @ci exec -T jenkins id
+docker compose @ci exec -T jenkins docker compose version
+docker compose @ci exec -T jenkins trivy --version
+```
+
+Дождитесь загрузки UI на http://127.0.0.1:8080. DinD должен быть healthy. Jenkins хранит настройки, историю и кэш Trivy в jenkins_home. Данные DinD и TLS находятся в собственных томах.
+
+### 3. Разблокировать Jenkins
+
+В локальной сессии без записи экрана и синхронизации буфера скопируйте одноразовый пароль в буфер, вставьте в UI и очистите буфер. Не публикуйте логи начального запуска, они могут содержать пароль.
+
+```powershell
+docker compose @ci exec -T jenkins cat /var/jenkins_home/secrets/initialAdminPassword | Set-Clipboard
+```
+
+```powershell
+Set-Clipboard -Value ' '
+```
+
+### 4. Проверить плагины и доступ
+
+В мастере выберите самостоятельный выбор плагинов, снимите дополнительные предложения. [Список](infrastructure/jenkins/plugins.txt) уже установлен в образ вместе с зависимостями. Проверьте Git, Pipeline Job, Groovy, Declarative, SCM Step, Multibranch (переменная scm), Basic Steps, Nodes and Processes и Credentials Binding. Создайте администратора, оставьте аутентификацию включённой. Jenkins URL — `http://127.0.0.1:8080/`. В Manage Jenkins → Nodes → Built-In Node проверьте один executor. Порт агентов не опубликован.
+
+### 5. Подготовить GHCR
+
+В GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic) создайте два отдельных токена с ограниченным сроком действия. Для отправки используйте [write:packages без автоматического выбора repo](https://github.com/settings/tokens/new?scopes=write:packages), для чтения только read:packages. Не выдавайте delete:packages или права изменения исходного кода. См. [инструкцию GitHub](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+
+### 6. Создать Jenkins Credentials
+
+Manage Jenkins → Credentials → System → Global credentials → Add Credentials. Доступ к job и изменению его кода оставьте только доверенному владельцу.
+
+| ID | Тип | Значение |
+|---|---|---|
+| `ghcr-push` | Username with password | Ivan3707 и PAT для публикации |
+| `ghcr-pull` | Username with password | Ivan3707 и PAT для чтения |
+| `prod-postgres-password` | Secret text | Один стойкий случайный пароль для всего срока жизни prod-тома |
+
+Сохраните пароль БД в менеджере паролей. Смена credential сама по себе не изменит пароль уже созданной роли. Pipeline использует отдельный вход для pull даже при публичном пакете. Токены передаются через stdin, временные каталоги Docker удаляются при выходе. Не включайте shell tracing, вывод окружения или полный вывод Compose config.
+
+### 7. Создать Pipeline job
+
+New Item → `stock-analytics` → Pipeline → Pipeline script from SCM → Git. URL `https://github.com/Ivan3707/stock-analytics.git`, Credentials для публичного чтения — none, Branch Specifier `*/main`, Script Path `Jenkinsfile`. Триггеры не включайте. Сохраните. Первый запуск вручную через Build Now, после загрузки параметров доступен Build with Parameters.
+
+### 8. Сравнить два Engine до первого запуска
+
+Команды выполняются из PowerShell. Внутри Jenkins используется POSIX sh. Функция запускает копию локального скрипта в /tmp, поэтому workspace ещё не нужен.
+
+```powershell
+docker compose @ci cp ./scripts/engine.sh jenkins:/tmp/stock-engine.sh
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось передать engine.sh' }
+function Invoke-StockEngine {
+    param([string]$Engine, [string[]]$Arguments)
+    docker compose @ci exec -T jenkins sh /tmp/stock-engine.sh $Engine @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка $Engine" }
+}
+foreach ($engine in 'build-engine','deploy-engine') {
+    Write-Host $engine
+    Invoke-StockEngine $engine @('info','--format','{{.ID}}')
+    Invoke-StockEngine $engine @('ps','-a')
+    Invoke-StockEngine $engine @('image','ls')
+    Invoke-StockEngine $engine @('volume','ls')
+}
+```
+
+ID должны различаться. Jenkins и DinD видны на Deploy Engine. До первой сборки Build Engine может быть пустым. CLI-обёртка очищает переменные выбора context и задаёт один endpoint на команду, глобальный context не меняется.
+
+### 9. Первый pipeline
+
+Запустите Build Now с пустым ROLLBACK_SHA, выключенным DEMO_CRITICAL и MOEX_TARGET=mock. В Console Output проверьте разные ID и последовательность стадий.
+
+| Стадия | Где выполняется | Ожидаемый результат |
+|---|---|---|
+| Checkout, Check Engines | Jenkins | Полный SHA main, разные доступные Engine |
+| Prepare Tests, Lint | DinD | Python 3.12 из Dockerfile.test, обе проверки Ruff |
+| Unit Tests, Integration Tests | DinD | Ориентир 153 и 7 успешных тестов, нет пропуска integration |
+| Docker Build | DinD | Образ с полным SHA, OCI source и revision |
+| Trivy Security Scan | Jenkins | Сканируется архив из DinD, отчёт trivy.json в Artifacts |
+| Push to GHCR | DinD | Опубликован SHA после успешного сканирования |
+| Deploy or Rollback | Docker Desktop | Pull, up без build, оба сервиса healthy |
+| Smoke Test | Docker Desktop | HTTP 200 и JSON status=ok |
+
+Стадии последовательны. Общий предел 60 минут, тестам отведено 18 минут, сборке 12, сканированию с загрузкой базы 16, push 8, deploy 10 и smoke 1. Первый запуск при холодном кэше может потребовать корректировки. Хранятся последние 10 запусков и артефакты пяти. Ошибка обязательного шага останавливает выпуск. При CRITICAL изучите JSON и исправьте причину отдельным коммитом. При ошибке загрузки базы восстановите доступ к ней. Не отключайте gate.
+
+### 10. Проверить остановку pipeline
+
+В отдельном запуске выберите DEMO_CRITICAL с пустым ROLLBACK_SHA. Jenkins скачивает в DinD старый `python:3.8-slim-buster` исключительно для сканирования тем же скриптом. Контейнер из него не запускается. Ожидайте FAILURE, пропуск push/deploy и отчёт с CRITICAL. Даже при пустом отчёте демонстрация принудительно завершается без публикации. Только реальная запись CRITICAL в отчёте вместе с ошибкой стадии подтверждает gate. Недоступный тег, ошибка БД или отсутствие находок доказательством не являются. Для демонстрации остановки после lint можно отдельно провести согласованный с владельцем запуск доверенного коммита с ошибкой форматирования и затем исправить её.
+
+### 11. Проверить GHCR
+
+Откройте GitHub → профиль Ivan3707 → Packages → stock-analytics. Сверьте полный SHA с описанием успешного запуска. Пакет может оставаться приватным при публичном репозитории. Проверьте связь с репозиторием по OCI source, при необходимости выберите Connect repository в настройках пакета. Для публичного доступа владелец отдельно меняет Visibility, для работы pipeline это не требуется. Не удаляйте тег предыдущей успешной версии. Повторный выпуск того же коммита может заменить тег в GHCR, для демонстрации используйте два разных SHA.
+
+### 12. Проверить Deploy и Smoke Test
+
+```powershell
+docker ps --filter label=com.docker.compose.project=stock-analytics-prod
+$appId = docker ps -q --filter label=com.docker.compose.project=stock-analytics-prod --filter label=com.docker.compose.service=app
+if (-not $appId) { throw 'Нет контейнера prod app' }
+docker inspect --format '{{.Config.Image}} {{.State.Health.Status}}' $appId
+docker exec $appId id -u
+$health = Invoke-RestMethod 'http://127.0.0.1:8001/health' -TimeoutSec 5
+if ($health.status -ne 'ok') { throw 'Smoke failed' }
+Invoke-StockEngine 'build-engine' @('ps','-a')
+```
+
+Сверьте тег, healthy и UID 10001. Тестовые контейнеры должны быть удалены. Jenkins сам проверяет `http://app:8000/health` из временного контейнера в prod-сети. В mock без WireMock поиск и sync недоступны. Smoke подтверждает HTTP и доступ приложения к PostgreSQL. Реальных запросов к MOEX в CI и smoke нет.
+
+**Live по решению владельца.** Параметр MOEX_TARGET=live включает официальный HTTPS ISS со стандартным доверием. Для дополнительного CA подготовьте проверенный файл по [инструкции TLS](#tls-для-moex-iss) без запуска локального dev-стека. В PowerShell на хосте Docker Desktop перенесите PEM в отдельный том. Используется временный контейнер с каталогом Windows только для чтения.
+
+```powershell
+$certDir = (Resolve-Path .\certs).Path
+if (-not (Test-Path .\certs\moex-ca.pem)) { throw 'Нужен проверенный PEM' }
+docker volume create stock-analytics-prod-certs
+docker run --rm --mount "type=bind,source=$certDir,target=/input,readonly" --mount type=volume,source=stock-analytics-prod-certs,target=/output docker:29.10.2-cli sh -ec 'cp /input/moex-ca.pem /output/moex-ca.pem && chmod 644 /output/moex-ca.pem'
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось скопировать PEM' }
+```
+
+Выберите live-with-ca при следующем запуске. Приложение получает том read-only и `MOEX_CA_FILE=/app/certs/moex-ca.pem`. При замене PEM для того же SHA перезапустите контейнер app после копирования, чтобы заново загрузить контекст TLS. В прод-том не загружайте синтетические котировки.
+
+### 13. Продемонстрировать rollback
+
+Сохраните SHA первого успешного релиза A. Выпустите второй проверенный коммит B с совместимой схемой и убедитесь в смене тега по шагу 12. В Build with Parameters введите полный 40-символьный SHA A в ROLLBACK_SHA, выберите тот же MOEX_TARGET, снимите DEMO_CRITICAL. Pipeline использует скрипты текущей main, пропускает сборку, сканирование и публикацию, получает ранее опубликованный A и выполняет smoke внутри rollback. Повторите шаг 12 и сравните том БД до и после.
+
+```powershell
+docker volume ls --filter label=com.docker.compose.project=stock-analytics-prod
+```
+
+Rollback не делает downgrade миграций и требует совместимости приложения со схемой. Отсутствующий SHA должен приводить к ошибке pull. Для возврата к B укажите его опубликованный SHA.
+
+### 14. Остановить без потери данных
+
+Дождитесь завершения job. Остановка CI оставляет prod запущенным. Чтобы остановить и prod, выполните также цикл ниже. Повторный запуск CI — шаги 1–2, запуск prod — job с опубликованным SHA.
+
+```powershell
+docker compose @ci down
+foreach ($service in 'app','db') {
+    $ids = docker ps -q --filter label=com.docker.compose.project=stock-analytics-prod --filter "label=com.docker.compose.service=$service"
+    if ($ids) { docker stop -t 75 $ids }
+}
+```
+
+Не применяйте down -v или глобальный prune. Сохраните именованные тома, включая Jenkins и PostgreSQL.
+
+### 15. Диагностика
+
+- **Permission denied** — заново определите GID, сравните с `docker compose @ci exec -T jenkins id` и `docker compose @ci exec -T jenkins stat -c '%g %a' /var/run/docker.sock`. Пересоздайте Jenkins с корректной группой. Проверьте политику Docker Desktop для socket и privileged. Не расширяйте права файла через chmod.
+- **TLS DinD** — проверьте `docker compose @ci ps`, `docker compose @ci logs --tail 40 docker` и доступ к клиентскому тому. Не публикуйте приватные ключи. Для сбоя загрузки образов проверьте доступ обоих Engine к Docker Hub и GHCR.
+- **Отказ GHCR** — проверьте регистр пути пакета, срок PAT, права пакета и ID credentials. Для ошибки старта БД проверьте исходный постоянный пароль без вывода переменных окружения.
+- **Таймаут или нехватка памяти** — наблюдайте Docker Desktop, диспетчер задач Windows и команды ниже в ходе сборки. Heap 512 МБ ограничивает только Java heap. Достаточность для 7,41 ГБ RAM определяется приёмкой. Остановите ненужные dev-контейнеры. После аварийного прерывания тестовый проект очищается при следующей подготовке.
+- **Ошибки shell и путей** — скрипты запускаются через sh из корня Git checkout, LF задан в .gitattributes. Контексты сборки передаются клиентом. Каталог workspace не монтируется с другого Engine.
+
+```powershell
+docker stats --no-stream
+Invoke-StockEngine 'build-engine' @('stats','--no-stream')
+Get-Process -Name 'vmmem*' -ErrorAction SilentlyContinue | Select-Object ProcessName,WorkingSet64
+```
+
 ## Практическая проверка с Docker Desktop
 
 Запустите Docker Desktop в режиме Linux containers. Выполняйте блоки по порядку из корня репозитория в одном отдельном окне PowerShell. Для интеграционных тестов используйте готовое локальное `.venv` с зависимостями из `requirements.lock`.

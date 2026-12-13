@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /certs/
+/trivy-report.json
 /load-testing/results/
 .venv/
 .tool-cache/

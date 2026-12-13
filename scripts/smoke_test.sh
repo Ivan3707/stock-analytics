@@ -1,7 +1,9 @@
 #!/bin/sh
 . scripts/registry.sh
+. scripts/release-image.sh
+check_production
 sh scripts/engine.sh deploy-engine run --rm --pull never \
-    --network stock-analytics-prod-app "$image" python -c '
+    --network stock-analytics-prod-app "$expected" python -c '
 import json
 from urllib.request import urlopen
 

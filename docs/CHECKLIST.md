@@ -16,7 +16,7 @@
 | Б5 | healthchecks/service_healthy/smoke | VERIFIED | Владелец подтвердил healthy и HTTP 200 status=ok |
 | Б6 | Prometheus/Grafana | VERIFIED | Владелец подтвердил 2/2 UP, дашборды и контейнерные метрики этапа 5 |
 | В1 | Multi-stage и non-root | VERIFIED | Владелец подтвердил сборку образа и UID 10001 |
-| В2 | GHCR SHA, pull, rollback | VERIFIED | A → B → A, B развёрнут отдельным запуском. Контейнер и том БД сохранены, записи не сверялись |
+| В2 | GHCR SHA, pull, rollback | IMPLEMENTED | Повторный SHA был перезаписан, защита ожидает приёмки. Ранее проверено  A → B → A, B развёрнут отдельным запуском. Контейнер и том БД сохранены, записи не сверялись |
 | В3.1 | JMX ≥3 API, запись в БД | IMPLEMENTED | план, asserts, запись |
 | В3.2 | Non-GUI отдельная CI stage после deploy | IMPLEMENTED | Jenkins log |
 | В3.3 | HTML отчёт artifact всегда | IMPLEMENTED | artifact |
@@ -58,5 +58,8 @@
 ## Этап 6
 - [x] Реализованы нагрузочная стадия, JMX, WireMock, проверки БД и сети, gate и разделение окружений мониторинга.
 - [x] Локально прошли Ruff и 183 unit-теста. Проверены граничные значения gate и совместимость fixtures с MOEX-клиентом на подменённом транспорте.
-- [ ] CI, Stress и отрицательный запуск. Проверить HTML и JTL при failure, очистку, повторный production smoke, CPU/RAM и логи load, метрики MOEX и аналитики.
+- [x] Первый CI на 9db1f4f, gate 10/25 VU, summary.csv и JSON, изоляция, БД, мониторинг, логи, cleanup и production smoke подтверждены владельцем.
+- [x] Защита тега и Load Only реализованы. Ruff, 199 unit-тестов и синтаксис sh прошли локально.
+- [ ] Пересобрать Jenkins, проверить новый Release, отказ повтора до Tests, совпадение ID, сохранение db, rollback и DEMO_CRITICAL.
+- [ ] Stress и отрицательный запуск через Load Only. Проверить HTML и JTL при failure, очистку, повторный production smoke, CPU/RAM и логи load, метрики MOEX и аналитики.
 - [ ] Заполнить фактическую таблицу, определить предел по измерениям. Для В3.4 требуется согласование отдельной машины, как и для Б2.

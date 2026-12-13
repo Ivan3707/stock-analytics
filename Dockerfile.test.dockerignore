@@ -9,6 +9,10 @@
 !migrations/**
 !tests/
 !tests/**
+!Jenkinsfile
+!scripts/
+!scripts/*.sh
+!scripts/ghcr.py
 !load-testing/
 !load-testing/*.py
 !load-testing/stock-analytics.jmx

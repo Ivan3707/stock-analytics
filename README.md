@@ -6,7 +6,7 @@
 
 ## Этап 6
 
-Этап 5 принят владельцем на [eb539b2](docs/PROGRESS.md#практическая-приёмка-этапа-5-владельцем). Ниже порядок проверки JMeter на одном ноутбуке. Подробности расчётов, структура результатов и пустая таблица для замеров приведены в [методике](docs/LOAD_TESTING.md). На время эксперимента не запускайте другие сборки и профили. Один контейнер JMeter на общем ноутбуке не выполняет формальное требование об отдельной машине.
+Этап 5 принят владельцем на [eb539b2](docs/PROGRESS.md#практическая-приёмка-этапа-5-владельцем). Ниже порядок проверки JMeter на одном ноутбуке. Подробности расчётов, структура результатов и таблица для Stress приведены в [методике](docs/LOAD_TESTING.md). На время эксперимента не запускайте другие сборки и профили. Один контейнер JMeter на общем ноутбуке не выполняет формальное требование об отдельной машине.
 
 ### 1–3. Проверить и опубликовать изменения
 
@@ -23,10 +23,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Ошибка форматирования' }
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка unit-тестов' }
 ```
 
-Подготовьте только файлы этапа 6. Проверьте индекс. Локальный trivy-report.json, .env, пароли и результаты замеров не публикуются.
+Подготовьте только исправление CI/CD. Локальный отчёт Trivy можно удалить, если он больше не нужен для сдачи. Jenkins архивирует свой trivy.json. Проверьте индекс. Локальный trivy-report.json, .env, пароли и результаты замеров не публикуются.
 
 ```powershell
-git add -- .gitignore .dockerignore Dockerfile.test Dockerfile.test.dockerignore Jenkinsfile docker-compose.load.yml docker-compose.monitoring.yml infrastructure/jmeter infrastructure/wiremock infrastructure/prometheus infrastructure/alloy infrastructure/grafana/dashboards load-testing scripts/load-test.sh tests/unit/test_load_thresholds.py tests/unit/test_load_fixtures.py README.md docs
+git add -- .gitignore Dockerfile.test Dockerfile.test.dockerignore Jenkinsfile infrastructure/jenkins/Dockerfile scripts/deploy.sh scripts/ghcr.py scripts/load-test.sh scripts/publish.sh scripts/release-image.sh scripts/smoke_test.sh tests/unit/test_release.py README.md docs/ARCHITECTURE.md docs/PROGRESS.md docs/CHECKLIST.md docs/LOAD_TESTING.md docs/ROADMAP.md
 git diff --cached --stat
 git diff --cached --check
 ```
@@ -34,11 +34,31 @@ git diff --cached --check
 После просмотра изменений:
 
 ```powershell
-git commit -m "feat: add isolated JMeter load profiles and post-deploy quality gate"
+git commit -m "fix: protect GHCR SHA tags and test deployed releases without rebuilding"
 if ($LASTEXITCODE -ne 0) { throw 'Проверьте коммит' }
 git push origin main
 if ($LASTEXITCODE -ne 0) { throw 'Проверьте публикацию' }
 $sha = git rev-parse HEAD
+```
+
+Перед первым запуском обновите только Jenkins для проверки GHCR через Python 3. Дождитесь окончания заданий. Сохраните том jenkins_home. Если Jenkins запускается автоматически при push, выполните этот шаг до push. Предполагается уже запущенный DinD этапа 4.
+
+```powershell
+$ci = @('-p','stock-analytics-ci','-f','docker-compose.ci.yml')
+$gid = docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro docker:29.10.2-cli stat -c '%g' /var/run/docker.sock
+if ($LASTEXITCODE -ne 0 -or "$gid" -notmatch '^[0-9]+$') { throw 'Проверьте Docker Socket' }
+$env:DOCKER_SOCKET_GID = "$gid"
+docker compose @ci up -d --no-deps --build jenkins
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте сборку Jenkins' }
+docker compose @ci exec -T jenkins python3 --version
+```
+
+Эквивалент для Linux из корня проекта после публикации того же коммита владельцем
+
+```sh
+export DOCKER_SOCKET_GID=$(stat -c '%g' /var/run/docker.sock)
+docker compose -p stock-analytics-ci -f docker-compose.ci.yml up -d --no-deps --build jenkins
+docker compose -p stock-analytics-ci -f docker-compose.ci.yml exec -T jenkins python3 --version
 ```
 
 ### 4. Подготовить общую внутреннюю сеть
@@ -110,7 +130,18 @@ Invoke-RestMethod "$base/health"
 docker stats --no-stream
 ```
 
-В http://127.0.0.1:8080 выберите существующий job stock-analytics → Build with Parameters. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock, LOAD_PROFILE=CI, DEMO_LOAD_FAILURE выключен. На первой загрузке обновлённого Jenkinsfile новые параметры могут появиться только после запуска. По умолчанию выбран CI. Проверяйте Checkout → Tests → Build → Trivy → Push → Deploy → Smoke Test → Load Test. Не используйте ROLLBACK_SHA для нагрузки. При rollback и DEMO_CRITICAL стадия пропускается.
+В http://127.0.0.1:8080 выберите существующий job stock-analytics → Build with Parameters. LOAD_ONLY=false, ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock, LOAD_PROFILE=CI, DEMO_LOAD_FAILURE выключен. На первой загрузке обновлённого Jenkinsfile новые параметры могут появиться только после запуска. По умолчанию выбран CI. Проверяйте Checkout → Check Engines → Check GHCR Tag → Tests → Build → Trivy → Push → Deploy → Smoke Test → Load Test. Не используйте ROLLBACK_SHA для нагрузки. При rollback и DEMO_CRITICAL стадия пропускается.
+
+Запускайте Release только для нового SHA. [Результаты первого CI](docs/LOAD_TESTING.md#первый-ci) относятся к 9db1f4f. При попытке Stress повторная публикация изменила digest и нагрузка не стартовала. Не перезаписывайте старый тег для восстановления.
+
+| Режим | Параметры сверх значений по умолчанию | После Checkout и Check Engines |
+|---|---|---|
+| Release | Нет | GHCR, тесты, build, Trivy, повторная проверка и push, deploy, smoke, нагрузка |
+| Load Only | LOAD_ONLY=true | Проверка уже развёрнутого main, smoke и нагрузка без публикации и deploy |
+| Rollback | ROLLBACK_SHA из 40 символов | Pull и deploy предыдущей версии, smoke внутри rollback |
+| Demo | DEMO_CRITICAL=true | Сканирование старого образа, ожидается FAILURE |
+
+Для Release и Load Only после запуска Load Test выполняются сбор артефактов, cleanup и повторный smoke даже при отказе gate. LOAD_ONLY несовместим с rollback и Demo. MOEX_TARGET при Load Only не меняет prod. Нужны совпадение текущего main с prod, локальный образ и запись об опубликованном ID в томе Jenkins. Старые SHA без записи для этого режима не подходят. При сбое после успешного push используйте ROLLBACK_SHA для развёртывания опубликованной версии. [Границы защиты](docs/ARCHITECTURE.md#защита-публикации) включают один доверенный job и уже существующий пакет GHCR.
 
 ### 8–11. Проверить изоляцию, WireMock и запись
 
@@ -171,7 +202,7 @@ Show-StockTargets
 
 ### 17–20. Провести Stress и определить предел
 
-После CI, при достаточном запасе памяти, запустите обычный pipeline с LOAD_PROFILE=Stress. Остальные параметры оставьте как при CI. Выполняется полный выпуск с повторной проверкой Trivy. Не запускайте несколько профилей одновременно. Перед каждым запуском сверяйте SHA. Время, счётчики и графики разных сборок разделяйте.
+После CI, при достаточном запасе памяти, выберите LOAD_ONLY=true и LOAD_PROFILE=Stress. Остальные параметры оставьте как при CI. Убедитесь, что Tests, Docker Build, Trivy, Push и Deploy пропущены. Не запускайте несколько профилей одновременно. Перед каждым запуском сверяйте SHA. Время, счётчики и графики разных сборок разделяйте.
 
 Во время эксперимента повторяйте Show-StockTargets и docker stats --no-stream. Проверяйте общий расход в Docker Desktop и диспетчере задач. При росте памяти к пределу, OOM, зависании генератора или недоступности prod нажмите Stop текущей сборки в Jenkins и дождитесь post. Если Jenkins недоступен, сначала остановите только генератор во втором PowerShell:
 
@@ -230,9 +261,22 @@ Import-Csv "$out\summary.csv" | Where-Object label -eq 'All' |
 
 ### 21–22. Безопасно показать отказ gate
 
-Запустите отдельный обычный выпуск с CI и DEMO_LOAD_FAILURE=true. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock. Профиль не усиливается, применяется более строгий предел p95 0 мс. Ожидается FAILURE на Load Test. Проверьте фактическое превышение p95 в summary.json, доступность HTML, JTL и summary.csv даже при failure, затем повторите проверку cleanup и prod. Сбой скачивания, запуска или пустая выборка не подтверждают срабатывание порога. Снимите флаг для следующего выпуска. Провал теста после deploy не откатывает prod автоматически.
+Выберите LOAD_ONLY=true, LOAD_PROFILE=CI и DEMO_LOAD_FAILURE=true. ROLLBACK_SHA пуст, DEMO_CRITICAL выключен, MOEX_TARGET=mock. Профиль не усиливается, применяется более строгий предел p95 0 мс. Ожидается FAILURE на Load Test. Проверьте фактическое превышение p95 в summary.json, доступность HTML, JTL и summary.csv даже при failure, затем повторите проверку cleanup и prod. Сбой скачивания, запуска или пустая выборка не подтверждают срабатывание порога. Снимите флаг для следующего выпуска. Провал теста после deploy не откатывает prod автоматически.
 
 **Скриншоты для защиты.** Сохраните параметры Jenkins и JMeter, успешный pipeline с Load Test при выполнении SLO, HTML Dashboard, сводку ступеней и методов, Targets во время теста, Application и Infrastructure с интервалами измерения, CPU/RAM WireMock и JMeter, логи load-app, отрицательный gate и список артефактов неуспешной сборки. Не показывайте пароли, токены и полный вывод окружения.
+
+### Проверка запрета повторной публикации
+
+После успешного Release без новых коммитов зафиксируйте digest тега в GHCR → Packages и ID контейнеров. Команды одинаковы в PowerShell и Linux.
+
+```sh
+git rev-parse HEAD
+docker ps --no-trunc --filter label=com.docker.compose.project=stock-analytics-prod --format '{{.Names}} {{.ID}} {{.Image}} {{.Status}}'
+docker ps -aq --filter label=com.docker.compose.project=stock-analytics-load
+curl -fsS http://127.0.0.1:8001/health
+```
+
+В Windows PowerShell используйте curl.exe вместо curl. Только на исправленном Jenkinsfile повторите Release с тем же SHA и флагами по умолчанию. Ожидается FAILURE в Check GHCR Tag с текстом «already exists» до Tests. Ошибка сети или доступа результат не подтверждает. Повторите команды, сравните digest в GHCR, ID app и db, убедитесь в отсутствии load-контейнеров и HTTP 200. Не вызывайте push вручную.
 
 ## Этап 5
 
@@ -572,7 +616,7 @@ Manage Jenkins → Credentials → System → Global credentials → Add Credent
 | `ghcr-pull` | Username with password | Ivan3707 и PAT для чтения |
 | `prod-postgres-password` | Secret text | Один стойкий случайный пароль для всего срока жизни prod-тома |
 
-Сохраните пароль БД в менеджере паролей. Смена credential сама по себе не изменит пароль уже созданной роли. Pipeline использует отдельный вход для pull даже при публичном пакете. Токены передаются через stdin, временные каталоги Docker удаляются при выходе. Не включайте shell tracing, вывод окружения или полный вывод Compose config.
+Сохраните пароль БД в менеджере паролей. Смена credential сама по себе не изменит пароль уже созданной роли. Pipeline использует отдельный вход для pull даже при публичном пакете. Для docker login токены передаются через stdin. Проверка GHCR читает credentials из окружения и использует HTTPS, временные каталоги Docker удаляются при выходе. Не включайте shell tracing, вывод окружения или полный вывод Compose config.
 
 ### 7. Создать Pipeline job
 
@@ -625,7 +669,7 @@ ID должны различаться. Jenkins и DinD видны на Deploy E
 
 ### 11. Проверить GHCR
 
-Откройте GitHub → профиль Ivan3707 → Packages → stock-analytics. Сверьте полный SHA с описанием успешного запуска. Пакет может оставаться приватным при публичном репозитории. Проверьте связь с репозиторием по OCI source, при необходимости выберите Connect repository в настройках пакета. Для публичного доступа владелец отдельно меняет Visibility, для работы pipeline это не требуется. Не удаляйте тег предыдущей успешной версии. Повторный выпуск того же коммита может заменить тег в GHCR, для демонстрации используйте два разных SHA.
+Откройте GitHub → профиль Ivan3707 → Packages → stock-analytics. Сверьте полный SHA с описанием успешного запуска. Пакет может оставаться приватным при публичном репозитории. Проверьте связь с репозиторием по OCI source, при необходимости выберите Connect repository в настройках пакета. Для публичного доступа владелец отдельно меняет Visibility, для работы pipeline это не требуется. Не удаляйте тег предыдущей успешной версии. Повторный Release блокируется. Для демонстрации rollback используйте два разных SHA.
 
 ### 12. Проверить Deploy и Smoke Test
 

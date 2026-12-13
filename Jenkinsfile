@@ -7,6 +7,7 @@ pipeline {
         timeout(time: 95, unit: 'MINUTES')
     }
     parameters {
+        booleanParam(name: 'LOAD_ONLY', defaultValue: false, description: 'Test deployed main without release')
         choice(name: 'LOAD_PROFILE', choices: ['CI', 'Stress'], description: 'Post-deploy JMeter profile')
         booleanParam(name: 'DEMO_LOAD_FAILURE', defaultValue: false, description: 'Demonstrate gate failure with p95 limit 0 ms')
         string(name: 'ROLLBACK_SHA', defaultValue: '', description: 'Previous published SHA, empty for release')
@@ -24,15 +25,19 @@ pipeline {
                 script {
                     env.SOURCE_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                     def previous = params.ROLLBACK_SHA?.trim() ?: ''
+                    if (params.LOAD_ONLY && (previous || params.DEMO_CRITICAL)) {
+                        error('LOAD_ONLY conflicts with ROLLBACK_SHA and DEMO_CRITICAL')
+                    }
                     if (previous && (!(previous ==~ /[0-9a-f]{40}/) || params.DEMO_CRITICAL)) {
                         error('Use one previous full SHA without demo mode')
                     }
+                    env.RELEASE_MODE = previous ? 'rollback' : (params.DEMO_CRITICAL ? 'demo' : (params.LOAD_ONLY ? 'load' : 'release'))
                     env.IMAGE_TAG = previous ?: env.SOURCE_SHA
                     env.ROLLBACK = previous ? 'yes' : 'no'
                     env.MOEX_MODE = params.MOEX_TARGET?.startsWith('live') ? 'live' : 'mock'
                     env.MOEX_BASE_URL = env.MOEX_MODE == 'live' ? 'https://iss.moex.com/iss' : 'http://127.0.0.1:8080/iss'
                     env.MOEX_CA_FILE = params.MOEX_TARGET == 'live-with-ca' ? '/app/certs/moex-ca.pem' : ''
-                    currentBuild.description = params.DEMO_CRITICAL ? 'Scan demo' : "Rollback=${env.ROLLBACK} ${env.IMAGE_TAG}"
+                    currentBuild.description = "${env.RELEASE_MODE} ${env.IMAGE_TAG}"
                 }
             }
         }
@@ -48,12 +53,21 @@ pipeline {
                     test -n "$deploy"
                     test "$build" != "$deploy"
                     sh scripts/engine.sh build-engine compose version
-                    trivy --version
+                    if [ "$RELEASE_MODE" != load ]; then trivy --version; fi
                 '''
             }
         }
+        stage('Check GHCR Tag') {
+            when { expression { env.RELEASE_MODE == 'release' } }
+            options { timeout(time: 1, unit: 'MINUTES') }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'ghcr-push', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_TOKEN')]) {
+                    sh 'sh scripts/publish.sh check'
+                }
+            }
+        }
         stage('Tests') {
-            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE == 'release' } }
             options { timeout(time: 18, unit: 'MINUTES') }
             stages {
                 stage('Prepare Tests') {
@@ -74,7 +88,7 @@ pipeline {
             }
         }
         stage('Docker Build') {
-            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE == 'release' } }
             options { timeout(time: 12, unit: 'MINUTES') }
             steps {
                 sh '''
@@ -86,7 +100,7 @@ pipeline {
             }
         }
         stage('Trivy Security Scan') {
-            when { expression { env.ROLLBACK == 'no' } }
+            when { expression { env.RELEASE_MODE in ['release', 'demo'] } }
             options { timeout(time: 16, unit: 'MINUTES') }
             steps {
                 script {
@@ -106,7 +120,7 @@ pipeline {
             }
         }
         stage('Push to GHCR') {
-            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE == 'release' } }
             options { timeout(time: 8, unit: 'MINUTES') }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'ghcr-push', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_TOKEN')]) {
@@ -115,7 +129,7 @@ pipeline {
             }
         }
         stage('Deploy or Rollback') {
-            when { expression { !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE in ['release', 'rollback'] } }
             options { timeout(time: 10, unit: 'MINUTES') }
             steps {
                 withCredentials([
@@ -134,12 +148,12 @@ pipeline {
             }
         }
         stage('Smoke Test') {
-            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE in ['release', 'load'] } }
             options { timeout(time: 1, unit: 'MINUTES') }
             steps { sh 'sh scripts/smoke_test.sh' }
         }
         stage('Load Test') {
-            when { expression { env.ROLLBACK == 'no' && !params.DEMO_CRITICAL } }
+            when { expression { env.RELEASE_MODE in ['release', 'load'] } }
             steps {
                 timeout(time: 30, unit: 'MINUTES') {
                     script {

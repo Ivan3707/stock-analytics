@@ -7,6 +7,8 @@ COPY pyproject.toml alembic.ini ./
 COPY app/ app/
 COPY migrations/ migrations/
 COPY tests/ tests/
+COPY Jenkinsfile ./
+COPY scripts/ scripts/
 COPY load-testing/check_thresholds.py load-testing/run_profile.py load-testing/verify_data.py load-testing/
 COPY load-testing/stock-analytics.jmx load-testing/
 COPY infrastructure/wiremock/ infrastructure/wiremock/

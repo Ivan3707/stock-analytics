@@ -16,3 +16,5 @@ load-testing/results/
 **/*.key
 **/__pycache__/
 **/*.py[cod]
+
+/archive/

@@ -32,3 +32,5 @@ pytest-cache-files-*/
 /docker-compose.override.yml
 htmlcov/
 *.egg-info/
+
+/archive/
